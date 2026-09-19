@@ -1,0 +1,10 @@
+fastapi~=0.141
+uvicorn[standard]~=0.53
+SQLAlchemy~=2.0.54
+psycopg[binary]~=3.3
+alembic~=1.20
+pydantic-settings~=2.15
+httpx~=0.28
+
+# Dev / test only
+pytest~=9.1

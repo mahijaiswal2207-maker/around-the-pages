@@ -1,0 +1,262 @@
+import { useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
+import {
+  useBookSearch,
+  useCurrentPick,
+  useNominate,
+  useNominations,
+  usePromoteNomination,
+  useVote,
+} from '../api/hooks'
+import type { BookCandidate, Nomination } from '../api/types'
+import { BookCover } from '../components/BookCover'
+import { EmptyState, ErrorNote, PageHeading, Spinner } from '../components/ui'
+import { useRequiredSession } from '../useSession'
+import { btnPrimary, btnSecondary, cardClass, inputClass } from '../styles'
+
+export default function Vote() {
+  const session = useRequiredSession()
+  const nominations = useNominations(session.groupId)
+  const current = useCurrentPick(session.groupId)
+
+  return (
+    <>
+      <PageHeading title="Vote for Next" />
+      <div className="space-y-10">
+        <section aria-labelledby="ballot-heading">
+          <h2 id="ballot-heading" className="mb-3 font-serif text-xl font-semibold">
+            The ballot
+          </h2>
+          {nominations.isPending && <Spinner label="Loading nominations…" />}
+          {nominations.isError && <ErrorNote error={nominations.error} />}
+          {nominations.data?.length === 0 && (
+            <EmptyState title="No nominations yet">Search for a book below and nominate the first one.</EmptyState>
+          )}
+          {nominations.data && nominations.data.length > 0 && (
+            <ul className="space-y-3">
+              {nominations.data.map((n, i) => (
+                <NominationRow
+                  key={n.id}
+                  nomination={n}
+                  groupId={session.groupId}
+                  // The list arrives sorted by votes, so index 0 with any votes is the front-runner.
+                  leading={i === 0 && n.vote_count > 0}
+                  canStart={current.data === null}
+                />
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <NominateSearch groupId={session.groupId} nominations={nominations.data ?? []} />
+      </div>
+    </>
+  )
+}
+
+function NominationRow({
+  nomination: n,
+  groupId,
+  leading,
+  canStart,
+}: {
+  nomination: Nomination
+  groupId: number
+  leading: boolean
+  canStart: boolean
+}) {
+  // Hooks live in the row so each book has independent pending/error state: voting on
+  // one doesn't grey out the buttons on the others.
+  const vote = useVote(groupId)
+  const promote = usePromoteNomination()
+  const navigate = useNavigate()
+
+  function onStart() {
+    if (window.confirm(`Start “${n.book.title}” as your club’s current book? It will leave the ballot.`)) {
+      // Once started, the book is now current, so take them to where it lives.
+      promote.mutate(n.id, { onSuccess: () => navigate('/') })
+    }
+  }
+
+  return (
+    <li className={`${cardClass} flex flex-wrap gap-4 ${leading ? 'ring-2 ring-amber-600/40' : ''}`}>
+      <BookCover book={n.book} className="w-16 shrink-0 sm:w-20" />
+      <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="min-w-0 flex-1">
+          {leading && (
+            <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-amber-800">Currently leading</p>
+          )}
+          <h3 className="font-serif text-lg font-semibold leading-snug">{n.book.title}</h3>
+          <p className="text-stone-600">by {n.book.author}</p>
+          <p className="mt-1 text-xs text-stone-500">
+            {n.book.total_pages ? `${n.book.total_pages} pages · ` : ''}nominated by {n.nominator.name}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="min-w-16 text-center" aria-label={`${n.vote_count} votes`}>
+            <span className="block font-serif text-3xl font-semibold leading-none tabular-nums">{n.vote_count}</span>
+            <span className="text-xs text-stone-500">{n.vote_count === 1 ? 'vote' : 'votes'}</span>
+          </p>
+          <button
+            type="button"
+            onClick={() => vote.mutate({ nominationId: n.id, vote: !n.has_voted })}
+            disabled={vote.isPending}
+            aria-pressed={n.has_voted}
+            className={n.has_voted ? btnSecondary : btnPrimary}
+          >
+            {n.has_voted ? 'Remove my vote' : 'Vote'}
+          </button>
+          <button
+            type="button"
+            onClick={onStart}
+            disabled={!canStart || promote.isPending}
+            title={canStart ? undefined : 'Finish the current book first'}
+            className={btnSecondary}
+          >
+            Start reading
+          </button>
+        </div>
+      </div>
+      {(vote.isError || promote.isError) && (
+        <div className="basis-full">
+          <ErrorNote error={vote.error ?? promote.error} />
+        </div>
+      )}
+    </li>
+  )
+}
+
+function NominateSearch({ groupId, nominations }: { groupId: number; nominations: Nomination[] }) {
+  const [text, setText] = useState('')
+  // Search runs on submit, not on every keystroke: Open Library takes a few seconds
+  // per request, so as-you-type search would just queue up slow calls.
+  const [submitted, setSubmitted] = useState<string | null>(null)
+  const search = useBookSearch(submitted)
+
+  const nominatedIds = new Set(nominations.map((n) => n.book.open_library_id).filter(Boolean))
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault()
+    const term = text.trim()
+    if (term.length >= 2) setSubmitted(term)
+  }
+
+  return (
+    <section aria-labelledby="search-heading">
+      <h2 id="search-heading" className="mb-3 font-serif text-xl font-semibold">
+        Nominate a book
+      </h2>
+      <form onSubmit={onSubmit} role="search" className="flex gap-2">
+        <label htmlFor="book-search" className="sr-only">
+          Search Open Library by title
+        </label>
+        <input
+          id="book-search"
+          type="search"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Search by title, e.g. The Left Hand of Darkness"
+          className={inputClass}
+        />
+        <button type="submit" disabled={text.trim().length < 2 || search.isFetching} className={btnPrimary}>
+          {search.isFetching ? 'Searching…' : 'Search'}
+        </button>
+      </form>
+
+      <div className="mt-4">
+        {search.isFetching && <Spinner label="Searching Open Library… this can take a few seconds" />}
+        {search.isError && (
+          <div className="space-y-2">
+            <ErrorNote error={search.error} />
+            <button type="button" onClick={() => search.refetch()} className={btnSecondary}>
+              Try again
+            </button>
+          </div>
+        )}
+        {!search.isFetching && search.data?.length === 0 && (
+          <p className="py-6 text-center text-stone-600">No books found for “{submitted}”. Try a different title.</p>
+        )}
+        {!search.isFetching && search.data && search.data.length > 0 && (
+          <ul className="space-y-3">
+            {search.data.map((candidate) => (
+              <CandidateRow
+                key={candidate.open_library_id}
+                candidate={candidate}
+                groupId={groupId}
+                alreadyNominated={nominatedIds.has(candidate.open_library_id)}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function CandidateRow({
+  candidate,
+  groupId,
+  alreadyNominated,
+}: {
+  candidate: BookCandidate
+  groupId: number
+  alreadyNominated: boolean
+}) {
+  const nominate = useNominate(groupId)
+  // Open Library often has no page count. Progress bars need one, so ask for it here.
+  const [pages, setPages] = useState('')
+  const needsPages = candidate.total_pages === null
+  const pagesNumber = Number(pages)
+  const pagesValid = !needsPages || (Number.isInteger(pagesNumber) && pagesNumber > 0)
+
+  function onNominate() {
+    nominate.mutate({ ...candidate, total_pages: needsPages ? pagesNumber : candidate.total_pages })
+  }
+
+  return (
+    <li className={`${cardClass} flex flex-wrap gap-4 !p-4`}>
+      <BookCover book={candidate} className="w-14 shrink-0" />
+      <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="min-w-0 flex-1">
+          <h3 className="font-semibold leading-snug">{candidate.title}</h3>
+          <p className="text-sm text-stone-600">by {candidate.author}</p>
+          {!needsPages && <p className="text-xs text-stone-500">{candidate.total_pages} pages</p>}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {needsPages && !alreadyNominated && (
+            <div>
+              <label htmlFor={`pages-${candidate.open_library_id}`} className="sr-only">
+                Page count for {candidate.title}
+              </label>
+              <input
+                id={`pages-${candidate.open_library_id}`}
+                type="number"
+                min={1}
+                inputMode="numeric"
+                value={pages}
+                onChange={(e) => setPages(e.target.value)}
+                placeholder="Pages?"
+                title="Open Library doesn’t know how long this book is. Enter its page count."
+                className={`${inputClass} !w-24`}
+              />
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={onNominate}
+            disabled={alreadyNominated || nominate.isPending || nominate.isSuccess || !pagesValid}
+            className={btnPrimary}
+          >
+            {alreadyNominated || nominate.isSuccess ? 'On the ballot ✓' : nominate.isPending ? 'Nominating…' : 'Nominate'}
+          </button>
+        </div>
+      </div>
+      {nominate.isError && (
+        <div className="basis-full">
+          <ErrorNote error={nominate.error} />
+        </div>
+      )}
+    </li>
+  )
+}

@@ -1,0 +1,235 @@
+import { useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
+import { useCurrentPick, useFinishPick, usePickProgress, useUpdateProgress } from '../api/hooks'
+import type { BookPick, MemberProgress } from '../api/types'
+import { Avatar } from '../components/Avatar'
+import { BookCover } from '../components/BookCover'
+import { ProgressBar } from '../components/ProgressBar'
+import { StarInput } from '../components/StarRating'
+import { EmptyState, ErrorNote, PageHeading, Spinner } from '../components/ui'
+import { daysSince, formatDate } from '../format'
+import { useRequiredSession } from '../useSession'
+import { btnPrimary, btnSecondary, cardClass, colorFor, inputClass } from '../styles'
+
+export default function Dashboard() {
+  const session = useRequiredSession()
+  const current = useCurrentPick(session.groupId)
+  const pick = current.data
+  const progress = usePickProgress(pick?.id)
+
+  if (current.isPending) return <Spinner />
+  if (current.isError) return <ErrorNote error={current.error} />
+  if (!pick) {
+    return (
+      <>
+        <PageHeading title="Dashboard" />
+        <EmptyState title="Nothing on the shelf right now">
+          <p>
+            Your club isn’t reading anything at the moment.{' '}
+            <Link to="/vote" className="font-semibold text-amber-800 underline underline-offset-2">
+              Head to Vote for Next
+            </Link>{' '}
+            to nominate a book and pick the next one together.
+          </p>
+        </EmptyState>
+      </>
+    )
+  }
+
+  const mine = progress.data?.find((p) => p.user.id === session.userId)
+
+  return (
+    <>
+      <PageHeading title="Dashboard" />
+      <div className="space-y-6">
+        <CurrentBookCard pick={pick} />
+
+        <section aria-labelledby="progress-heading">
+          <h2 id="progress-heading" className="mb-3 font-serif text-xl font-semibold">
+            How everyone’s doing
+          </h2>
+          {progress.isPending && <Spinner label="Loading progress…" />}
+          {progress.isError && <ErrorNote error={progress.error} />}
+          {progress.data && (
+            // auto-fit lets the row hold any number of members (a club of 4 sits
+            // side by side on a wide screen and wraps on a phone).
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-4">
+              {progress.data.map((p) => (
+                <MemberCard
+                  key={p.user.id}
+                  progress={p}
+                  total={pick.book.total_pages}
+                  isMe={p.user.id === session.userId}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+
+        {mine && <UpdateForm pick={pick} mine={mine} />}
+      </div>
+    </>
+  )
+}
+
+function CurrentBookCard({ pick }: { pick: BookPick }) {
+  const finish = useFinishPick()
+  const { book } = pick
+  const days = daysSince(pick.started_at)
+
+  function onFinish() {
+    if (
+      window.confirm(
+        `Mark “${book.title}” as finished for the whole club?\n\nMake sure everyone has added their rating and thoughts first. They'll show up on the History page.`,
+      )
+    ) {
+      finish.mutate(pick.id)
+    }
+  }
+
+  return (
+    <section className={`${cardClass} flex flex-col gap-6 sm:flex-row`}>
+      <BookCover book={book} className="w-36 self-center sm:w-44 sm:self-start" />
+      <div className="flex flex-1 flex-col">
+        <p className="text-xs font-semibold uppercase tracking-wider text-amber-800">Currently reading</p>
+        <h2 className="mt-1 font-serif text-3xl font-semibold leading-tight">{book.title}</h2>
+        <p className="mt-1 text-lg text-stone-600">by {book.author}</p>
+        <dl className="mt-4 flex flex-wrap gap-x-8 gap-y-2 text-sm">
+          <div>
+            <dt className="text-stone-500">Length</dt>
+            <dd className="font-medium">{book.total_pages ? `${book.total_pages} pages` : 'Unknown'}</dd>
+          </div>
+          {pick.started_at && (
+            <div>
+              <dt className="text-stone-500">Started</dt>
+              <dd className="font-medium">
+                {formatDate(pick.started_at)}
+                {days !== null && ` · day ${days + 1}`}
+              </dd>
+            </div>
+          )}
+        </dl>
+        <div className="mt-auto pt-5">
+          {finish.isError && (
+            <div className="mb-3">
+              <ErrorNote error={finish.error} />
+            </div>
+          )}
+          <button type="button" onClick={onFinish} disabled={finish.isPending} className={btnSecondary}>
+            {finish.isPending ? 'Saving…' : 'Mark as finished'}
+          </button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function MemberCard({ progress, total, isMe }: { progress: MemberProgress; total: number | null; isMe: boolean }) {
+  const { user, current_page } = progress
+  const done = total !== null && current_page >= total
+  return (
+    <article className={`${cardClass} ${isMe ? 'ring-2 ring-amber-600/40' : ''}`}>
+      <header className="mb-4 flex items-center gap-3">
+        <Avatar user={user} />
+        <div className="min-w-0">
+          <h3 className="truncate font-semibold">
+            {user.name}
+            {isMe && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">you</span>}
+          </h3>
+          <p className="text-xs text-stone-500">
+            {done ? 'Finished 🎉' : progress.updated_at ? `Updated ${formatDate(progress.updated_at)}` : 'Hasn’t started yet'}
+          </p>
+        </div>
+      </header>
+      <ProgressBar page={current_page} total={total} barClass={colorFor(user.id).bar} label={user.name} />
+    </article>
+  )
+}
+
+/** Quick "update my progress / add my thoughts" form. */
+function UpdateForm({ pick, mine }: { pick: BookPick; mine: MemberProgress }) {
+  const update = useUpdateProgress(pick.id)
+  const total = pick.book.total_pages
+
+  // Form state is seeded once from the saved values. It's a string for the page so
+  // the field can be emptied while typing without snapping to 0.
+  const [page, setPage] = useState(String(mine.current_page))
+  const [rating, setRating] = useState<number | null>(mine.rating)
+  const [thoughts, setThoughts] = useState(mine.thoughts_note)
+
+  const pageNumber = Number(page)
+  const pageValid = page.trim() !== '' && Number.isInteger(pageNumber) && pageNumber >= 0 && (total === null || pageNumber <= total)
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault()
+    if (!pageValid) return
+    update.mutate({ current_page: pageNumber, rating, thoughts_note: thoughts })
+  }
+
+  // Editing after a save clears the "Saved" tick, so it never claims the new value is saved.
+  const edited = <T,>(setter: (v: T) => void, value: T) => {
+    update.reset()
+    setter(value)
+  }
+
+  return (
+    <section className={cardClass} aria-labelledby="update-heading">
+      <h2 id="update-heading" className="font-serif text-xl font-semibold">
+        Update my progress
+      </h2>
+      <form onSubmit={onSubmit} className="mt-4 grid gap-5 md:grid-cols-[minmax(0,16rem)_1fr]">
+        <div className="space-y-5">
+          <div>
+            <label htmlFor="page" className="mb-1 block text-sm font-medium">
+              I’m on page{total !== null && <span className="font-normal text-stone-500"> (of {total})</span>}
+            </label>
+            <input
+              id="page"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={total ?? undefined}
+              value={page}
+              onChange={(e) => edited(setPage, e.target.value)}
+              className={inputClass}
+            />
+            {!pageValid && (
+              <p role="alert" className="mt-1 text-xs text-red-700">
+                Enter a page number{total !== null && ` from 0 to ${total}`}.
+              </p>
+            )}
+          </div>
+          <div>
+            <span className="mb-1 block text-sm font-medium">My rating</span>
+            <StarInput value={rating} onChange={(v) => edited(setRating, v)} />
+          </div>
+        </div>
+        <div className="flex flex-col">
+          <label htmlFor="thoughts" className="mb-1 block text-sm font-medium">
+            My thoughts
+          </label>
+          <textarea
+            id="thoughts"
+            rows={4}
+            maxLength={5000}
+            value={thoughts}
+            onChange={(e) => edited(setThoughts, e.target.value)}
+            placeholder="What do you think so far? Your notes appear on the History page once the club has finished the book."
+            className={`${inputClass} flex-1`}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-3 md:col-span-2">
+          <button type="submit" disabled={!pageValid || update.isPending} className={btnPrimary}>
+            {update.isPending ? 'Saving…' : 'Save'}
+          </button>
+          {update.isSuccess && (
+            <span role="status" className="text-sm font-medium text-emerald-700">
+              Saved ✓
+            </span>
+          )}
+          {update.isError && <ErrorNote error={update.error} />}
+        </div>
+      </form>
+    </section>
+  )
+}

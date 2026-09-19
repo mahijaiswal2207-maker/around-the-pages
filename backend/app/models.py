@@ -1,0 +1,196 @@
+"""SQLAlchemy ORM models (the database shape).
+
+These are deliberately separate from the Pydantic schemas in app/schemas/, which
+describe the API shape. Keeping the two apart means we can change what the API
+exposes (e.g. redacting a spoiler comment's text) without touching the tables.
+"""
+
+import enum
+from datetime import datetime
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.database import Base
+
+
+class PickStatus(enum.StrEnum):
+    CURRENT = "current"
+    PAST = "past"
+    NOMINATED = "nominated"
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80))
+    # Nothing in the join flow sets this yet; the frontend falls back to initials.
+    avatar_url: Mapped[str | None] = mapped_column(String(500))
+
+
+class Group(Base):
+    __tablename__ = "groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    invite_code: Mapped[str] = mapped_column(String(16), unique=True, index=True)
+
+    members: Mapped[list["GroupMember"]] = relationship(
+        back_populates="group", cascade="all, delete-orphan"
+    )
+
+
+class GroupMember(Base):
+    __tablename__ = "group_members"
+
+    # Composite primary key: a user can be in a group at most once.
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    joined_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    group: Mapped[Group] = relationship(back_populates="members")
+    user: Mapped[User] = relationship()
+
+
+class Book(Base):
+    """A book record, shared across groups (it is catalogue data, not club data)."""
+
+    __tablename__ = "books"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(500))
+    author: Mapped[str] = mapped_column(String(500))
+    cover_url: Mapped[str | None] = mapped_column(String(500))
+    # Nullable because Open Library frequently has no page count. The UI asks
+    # the user to type one in before nominating in that case.
+    total_pages: Mapped[int | None] = mapped_column(Integer)
+    # Unique so the same Open Library work is only stored once. Manually
+    # entered books leave this NULL (Postgres allows many NULLs under UNIQUE).
+    open_library_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+
+    __table_args__ = (
+        CheckConstraint("total_pages IS NULL OR total_pages > 0", name="ck_books_pages_positive"),
+    )
+
+
+class BookPick(Base):
+    """A book a group is reading / has read. `status` says where it is in that life."""
+
+    __tablename__ = "book_picks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), index=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id"))
+    status: Mapped[PickStatus] = mapped_column(
+        # values_callable stores "current"/"past"/"nominated" rather than the
+        # member names, so the DB values match the API values.
+        Enum(PickStatus, name="pick_status", values_callable=lambda e: [m.value for m in e])
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    book: Mapped[Book] = relationship(lazy="joined")
+
+    __table_args__ = (
+        # "A group is reading one book at a time", enforced by the database
+        # itself: a partial unique index over only the rows that are 'current'.
+        # This holds even if two requests race past the application-level check.
+        Index(
+            "uq_book_picks_one_current_per_group",
+            "group_id",
+            unique=True,
+            postgresql_where=text("status = 'current'"),
+        ),
+    )
+
+
+class MemberProgress(Base):
+    __tablename__ = "member_progress"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pick_id: Mapped[int] = mapped_column(ForeignKey("book_picks.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    current_page: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    rating: Mapped[int | None] = mapped_column(Integer)
+    thoughts_note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        # One row per (pick, member): this is what makes "upsert" well-defined.
+        UniqueConstraint("pick_id", "user_id", name="uq_member_progress_pick_user"),
+        CheckConstraint("current_page >= 0", name="ck_member_progress_page_nonneg"),
+        CheckConstraint("rating IS NULL OR rating BETWEEN 1 AND 5", name="ck_member_progress_rating"),
+    )
+
+
+class Comment(Base):
+    __tablename__ = "comments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pick_id: Mapped[int] = mapped_column(ForeignKey("book_picks.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    spoiler_flag: Mapped[bool] = mapped_column(default=False, server_default="false")
+    # NOT in the original spec, but required by it: spoiler gating compares the
+    # viewer's page against "the comment author's page at time of posting".
+    # MemberProgress only stores the author's *current* page, which keeps moving,
+    # so we snapshot it here when the comment is written.
+    author_page_at_post: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+    user: Mapped[User] = relationship()
+
+    __table_args__ = (Index("ix_comments_pick_id_created_at", "pick_id", "created_at"),)
+
+
+class Nomination(Base):
+    __tablename__ = "nominations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"))
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id"))
+    nominated_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+
+    book: Mapped[Book] = relationship(lazy="joined")
+    nominator: Mapped[User] = relationship()
+    votes: Mapped[list["Vote"]] = relationship(cascade="all, delete-orphan")
+
+    __table_args__ = (
+        # The same book can't be on a group's ballot twice.
+        UniqueConstraint("group_id", "book_id", name="uq_nominations_group_book"),
+    )
+
+
+class Vote(Base):
+    __tablename__ = "votes"
+
+    # Composite primary key = "one vote per user per nomination", enforced by the DB.
+    nomination_id: Mapped[int] = mapped_column(
+        ForeignKey("nominations.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )

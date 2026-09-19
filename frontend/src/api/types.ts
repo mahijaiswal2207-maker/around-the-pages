@@ -1,0 +1,89 @@
+// Shapes of the backend's JSON responses. These mirror the Pydantic schemas in
+// backend/app/schemas/ by hand; if a schema changes, change it here too.
+
+export interface User {
+  id: number
+  name: string
+  avatar_url: string | null
+}
+
+export interface Group {
+  id: number
+  name: string
+  invite_code: string
+}
+
+export interface JoinResponse {
+  user_id: number
+  group_id: number
+  name: string
+  group_name: string
+  invite_code: string
+  rejoined: boolean
+}
+
+export interface Book {
+  id: number
+  title: string
+  author: string
+  cover_url: string | null
+  // null when Open Library has no page count and nobody has supplied one.
+  total_pages: number | null
+  open_library_id: string | null
+}
+
+/** A search hit from Open Library. Not saved until the user nominates it. */
+export interface BookCandidate {
+  open_library_id: string
+  title: string
+  author: string
+  cover_url: string | null
+  total_pages: number | null
+}
+
+export type PickStatus = 'current' | 'past' | 'nominated'
+
+export interface BookPick {
+  id: number
+  group_id: number
+  status: PickStatus
+  started_at: string | null
+  finished_at: string | null
+  book: Book
+}
+
+export interface MemberProgress {
+  user: User
+  current_page: number
+  rating: number | null
+  thoughts_note: string
+  updated_at: string | null
+}
+
+export interface ProgressUpdate {
+  current_page?: number
+  rating?: number | null
+  thoughts_note?: string
+}
+
+export interface Comment {
+  id: number
+  pick_id: number
+  user: User
+  /** null while the comment is gated (the server withholds the text). */
+  content: string | null
+  created_at: string
+  spoiler_flag: boolean
+  author_page_at_post: number
+  is_gated: boolean
+}
+
+export interface Nomination {
+  id: number
+  group_id: number
+  book: Book
+  nominated_by: number
+  nominator: User
+  vote_count: number
+  has_voted: boolean
+}
