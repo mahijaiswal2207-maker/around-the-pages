@@ -6,6 +6,7 @@ import {
   useNominate,
   useNominations,
   usePromoteNomination,
+  useTrendingBooks,
   useVote,
 } from '../api/hooks'
 import type { BookCandidate, Nomination } from '../api/types'
@@ -130,9 +131,18 @@ function NominationRow({
 function NominateSearch({ groupId, nominations }: { groupId: number; nominations: Nomination[] }) {
   const [text, setText] = useState('')
   // Search runs on submit, not on every keystroke: Open Library takes a few seconds
-  // per request, so as-you-type search would just queue up slow calls.
+  // per request, so as-you-type search would just queue up slow calls. `submitted` is
+  // null before anything's been searched, or once the box is cleared back to empty -
+  // both cases fall back to the trending list below.
   const [submitted, setSubmitted] = useState<string | null>(null)
   const search = useBookSearch(submitted)
+  const trending = useTrendingBooks()
+
+  const isSearching = submitted !== null
+  // Whichever list is actually on screen right now. Both hooks fetch through the same
+  // BookCandidate shape, so from here on the two modes render identically - one list,
+  // one CandidateRow, just a different data source and heading feeding it.
+  const results = isSearching ? search : trending
 
   const nominatedIds = new Set(nominations.map((n) => n.book.open_library_id).filter(Boolean))
 
@@ -140,6 +150,11 @@ function NominateSearch({ groupId, nominations }: { groupId: number; nominations
     e.preventDefault()
     const term = text.trim()
     if (term.length >= 2) setSubmitted(term)
+  }
+
+  function onTextChange(value: string) {
+    setText(value)
+    if (value.trim() === '') setSubmitted(null) // cleared -> back to trending
   }
 
   return (
@@ -155,7 +170,7 @@ function NominateSearch({ groupId, nominations }: { groupId: number; nominations
           id="book-search"
           type="search"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => onTextChange(e.target.value)}
           placeholder="Search by title, e.g. The Left Hand of Darkness"
           className={inputClass}
         />
@@ -165,21 +180,35 @@ function NominateSearch({ groupId, nominations }: { groupId: number; nominations
       </form>
 
       <div className="mt-4">
-        {search.isFetching && <Spinner label="Searching Open Library… this can take a few seconds" />}
-        {search.isError && (
+        <h3 className="mb-2 text-sm font-semibold text-stone-500">
+          {isSearching ? `Results for “${submitted}”` : 'Popular right now'}
+        </h3>
+
+        {results.isFetching && (
+          <Spinner
+            label={isSearching ? 'Searching Open Library… this can take a few seconds' : 'Loading popular books…'}
+          />
+        )}
+        {results.isError && (
           <div className="space-y-2">
-            <ErrorNote error={search.error} />
-            <button type="button" onClick={() => search.refetch()} className={btnSecondary}>
+            <ErrorNote error={results.error} />
+            {!isSearching && (
+              // Trending failing shouldn't feel like a dead end: searching still works.
+              <p className="text-sm text-stone-600">You can still search for a book by title above.</p>
+            )}
+            <button type="button" onClick={() => results.refetch()} className={btnSecondary}>
               Try again
             </button>
           </div>
         )}
-        {!search.isFetching && search.data?.length === 0 && (
-          <p className="py-6 text-center text-stone-600">No books found for “{submitted}”. Try a different title.</p>
+        {!results.isFetching && results.data?.length === 0 && (
+          <p className="py-6 text-center text-stone-600">
+            {isSearching ? `No books found for “${submitted}”. Try a different title.` : 'No trending books to show right now.'}
+          </p>
         )}
-        {!search.isFetching && search.data && search.data.length > 0 && (
+        {!results.isFetching && results.data && results.data.length > 0 && (
           <ul className="space-y-3">
-            {search.data.map((candidate) => (
+            {results.data.map((candidate) => (
               <CandidateRow
                 key={candidate.open_library_id}
                 candidate={candidate}

@@ -120,7 +120,7 @@ Interactive documentation is served at `/docs` when the backend is running. All 
 | Area | Routes |
 | --- | --- |
 | Groups | `POST /groups` (*public*), `GET /groups/lookup?group_name=&member_name=` (*public*, "forgot invite code"), `GET /groups/{invite_code}` (*public*), `POST /groups/{invite_code}/join` (*public*), `GET /groups/{group_id}/members` |
-| Books | `GET /books/search?q=`, `POST /books`, `GET /books/{id}` |
+| Books | `GET /books/search?q=`, `GET /books/trending?limit=` (Open Library's "trending today", for the Vote page's default view), `POST /books`, `GET /books/{id}` |
 | Picks | `POST /groups/{group_id}/picks`, `GET /groups/{group_id}/picks?status=`, `GET /picks/{id}`, `PATCH /picks/{id}` |
 | Progress | `GET /picks/{id}/progress`, `PUT /picks/{id}/progress` |
 | Comments | `POST /picks/{id}/comments`, `GET /picks/{id}/comments`, `GET /comments/{id}` (reveal) |
@@ -153,11 +153,16 @@ Migration `0002` adds that index. If it's ever run against a database that alrea
 
 `GET /groups/lookup?group_name=&member_name=` returns a group's invite code given its name and a member's name (case-insensitive exact match on both). It returns the *same* generic "no matching member found" error whether the group doesn't exist or that name simply isn't a member of it — distinguishing the two would let someone probe which club names are taken.
 
+### Open Library: one fetch helper, two endpoints
+
+`/books/search` and `/books/trending` (the Vote page's default "Popular right now" list) both go through the same private `_fetch()` in `backend/app/services/open_library.py` - same timeout, same User-Agent, same translation of any failure into one `OpenLibraryError` - and the same `_open_library_call()` in the router that turns that into a `502` with a consistent message. Neither route has its own copy of that logic. On the frontend, both render through the same `CandidateRow` list; `Vote.tsx` just picks which query's result to show (`isSearching ? search : trending`) and the rest of the section - loading, error, empty, list - doesn't know or care which one it's looking at. Full write-up in `docs/BUILD_NOTES.md`.
+
 ### Additions beyond the original spec
 
 - `POST /nominations/{id}/promote`: turns a nominated book into the current pick and removes it from the ballot, atomically. Without it, voting has no outcome.
 - A **Start a new club** option on the join screen, plus **Start reading** (Vote page) and **Mark as finished** (Dashboard) buttons. Without them, the only way to get a club started or to move a book into History would be calling the API by hand.
 - A **Settings** page (member-only, reachable from the nav): the group's name, its invite code with a copy button, and the member roster.
+- `GET /books/trending`, so the Vote page's nominate section is never empty before anyone searches (above).
 - `Comment.author_page_at_post` (above), and a nullable `Book.total_pages` (Open Library often has no page count, so the nominate UI asks for one).
 - The database itself enforces "one current pick per group" (a partial unique index), "one vote per user per nomination" (composite key), "a book can be on the ballot once", and "group names are unique" (all above).
 

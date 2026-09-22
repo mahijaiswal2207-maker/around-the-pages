@@ -1,4 +1,7 @@
+import inspect
 from unittest.mock import patch
+
+import httpx
 
 from app.schemas.book import BookCandidate
 from app.services import open_library
@@ -201,6 +204,52 @@ def test_search_requires_user_and_query(club):
     assert club.client.get("/books/search", params={"q": "h"}, headers=club.h("Ann")).status_code == 422
 
 
+def test_trending_returns_candidates(club):
+    candidates = [
+        BookCandidate(
+            open_library_id="OL17930368W", title="Atomic Habits", author="James Clear",
+            cover_url="https://covers.openlibrary.org/b/id/1-M.jpg", total_pages=None,
+        )
+    ]
+    with patch.object(open_library, "trending", return_value=candidates) as trending:
+        r = club.client.get("/books/trending", headers=club.h("Ann"))
+    assert r.status_code == 200
+    assert r.json()[0]["title"] == "Atomic Habits" and r.json()[0]["total_pages"] is None
+    trending.assert_called_once_with(limit=20)  # the route's default
+
+
+def test_trending_upstream_failure_is_502(club):
+    with patch.object(open_library, "trending", side_effect=open_library.OpenLibraryError("timeout")):
+        r = club.client.get("/books/trending", headers=club.h("Ann"))
+    assert r.status_code == 502
+    assert "try again" in r.json()["detail"].lower()
+    assert "trending" in r.json()["detail"].lower()  # distinguishable from a /search 502
+
+
+def test_trending_requires_user_and_respects_limit(club):
+    assert club.client.get("/books/trending").status_code == 401
+
+    with patch.object(open_library, "trending", return_value=[]) as trending:
+        club.client.get("/books/trending", params={"limit": 5}, headers=club.h("Ann"))
+    trending.assert_called_once_with(limit=5)
+
+    assert club.client.get("/books/trending", params={"limit": 0}, headers=club.h("Ann")).status_code == 422
+    assert club.client.get("/books/trending", params={"limit": 41}, headers=club.h("Ann")).status_code == 422
+
+
+def test_search_and_trending_share_502_handling(club):
+    # Both routes go through the same _open_library_call helper in the router (which
+    # itself wraps the same _fetch in the service layer) - assert that by checking
+    # they produce the identically-shaped error, not just the same status code.
+    with patch.object(open_library, "search_by_title", side_effect=open_library.OpenLibraryError("down")):
+        search_detail = club.client.get("/books/search", params={"q": "hobbit"}, headers=club.h("Ann")).json()["detail"]
+    with patch.object(open_library, "trending", side_effect=open_library.OpenLibraryError("down")):
+        trending_detail = club.client.get("/books/trending", headers=club.h("Ann")).json()["detail"]
+
+    assert search_detail == "Open Library search is unavailable right now (down). Try again in a moment."
+    assert trending_detail == "Open Library trending books is unavailable right now (down). Try again in a moment."
+
+
 def test_open_library_mapping():
     doc = {
         "key": "/works/OL27482W",
@@ -218,3 +267,21 @@ def test_open_library_mapping():
     sparse = open_library._to_candidate({"key": "/works/OL1W", "title": "Bare"})
     assert sparse.author == "Unknown author" and sparse.cover_url is None and sparse.total_pages is None
     assert open_library._to_candidate({"key": "/works/OL1W"}) is None  # no title: unusable
+
+
+def test_search_and_trending_share_fetch_and_error_handling():
+    # Both public functions go through the same private _fetch: assert that directly,
+    # rather than via a status-code check, so this actually fails if a future edit
+    # gives trending() its own copy of the timeout/exception-translation logic.
+    search_src = inspect.getsource(open_library.search_by_title)
+    trending_src = inspect.getsource(open_library.trending)
+    assert "_fetch(" in search_src
+    assert "_fetch(" in trending_src
+
+    with patch("app.services.open_library.httpx.get", side_effect=httpx.ConnectTimeout("boom")):
+        for call in (lambda: open_library.search_by_title("x"), lambda: open_library.trending()):
+            try:
+                call()
+                assert False, "expected OpenLibraryError"
+            except open_library.OpenLibraryError:
+                pass

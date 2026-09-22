@@ -5,6 +5,8 @@ a valid user, not group membership. Requiring *some* valid user also keeps the
 search route from being a free public proxy to Open Library on our behalf.
 """
 
+from collections.abc import Callable
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -17,7 +19,26 @@ from app.services import open_library
 router = APIRouter(prefix="/books", tags=["books"], dependencies=[Depends(get_current_user)])
 
 
-# Declared before "/{book_id}" so "search" is never parsed as a book id.
+def _open_library_call(call: Callable[[], list[BookCandidate]], *, when: str) -> list[BookCandidate]:
+    """Run an Open Library service call, turning a failure into one consistent 502.
+
+    Shared by /search and /trending below: both go through the same timeout/error
+    handling in app/services/open_library.py (search_by_title and trending both funnel
+    through _fetch there), and this is the matching shared piece on the router side, so
+    there's exactly one place - not two copies drifting apart - that decides how an
+    Open Library failure looks to the frontend.
+    """
+    try:
+        return call()
+    except open_library.OpenLibraryError as exc:
+        # 502: *we* are fine, the upstream we depend on isn't.
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            f"Open Library {when} is unavailable right now ({exc}). Try again in a moment.",
+        ) from exc
+
+
+# Declared before "/{book_id}" so "search"/"trending" are never parsed as a book id.
 @router.get("/search", response_model=list[BookCandidate])
 def search_books(q: str = Query(min_length=2, max_length=200)) -> list[BookCandidate]:
     """Search Open Library by title and return candidates the user can pick from.
@@ -25,14 +46,16 @@ def search_books(q: str = Query(min_length=2, max_length=200)) -> list[BookCandi
     Nothing is saved here. The chosen candidate is POSTed to /books, which creates
     the real record; that keeps searching side-effect free.
     """
-    try:
-        return open_library.search_by_title(q.strip())
-    except open_library.OpenLibraryError as exc:
-        # 502: *we* are fine, the upstream we depend on isn't.
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY,
-            f"Open Library search is unavailable right now ({exc}). Try again in a moment.",
-        ) from exc
+    return _open_library_call(lambda: open_library.search_by_title(q.strip()), when="search")
+
+
+@router.get("/trending", response_model=list[BookCandidate])
+def trending_books(limit: int = Query(default=20, ge=1, le=40)) -> list[BookCandidate]:
+    """Books currently popular on Open Library - a default, non-empty view for the
+    "Vote for Next" page before anyone has typed a search. Same response shape as
+    /search (BookCandidate), so the frontend renders both with one component.
+    """
+    return _open_library_call(lambda: open_library.trending(limit=limit), when="trending books")
 
 
 @router.post("", response_model=BookOut, status_code=status.HTTP_201_CREATED)

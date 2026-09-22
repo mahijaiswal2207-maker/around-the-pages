@@ -92,6 +92,24 @@ export function useBookSearch(term: string | null) {
   })
 }
 
+/**
+ * Open Library's "trending today" list - what the nominate section shows before
+ * anyone has typed a search, so that section is never empty. Same BookCandidate
+ * shape as useBookSearch, so both render through the same list/card. Always
+ * enabled (unlike search, which waits for a term): it's meant to be there
+ * immediately. A long staleTime and no retry for the same reason as search - it's
+ * "today's trending books", not something that needs refetching often, and this
+ * upstream can be slow, so retrying a timeout would only make the wait longer.
+ */
+export function useTrendingBooks() {
+  return useQuery({
+    queryKey: ['trending-books'],
+    queryFn: () => api<BookCandidate[]>('/books/trending'),
+    staleTime: 60 * 60_000,
+    retry: false,
+  })
+}
+
 // ---------------------------------------------------------------------------
 // Mutations
 // ---------------------------------------------------------------------------
