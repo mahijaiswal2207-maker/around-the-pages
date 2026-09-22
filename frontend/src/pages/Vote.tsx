@@ -13,7 +13,7 @@ import type { BookCandidate, Nomination } from '../api/types'
 import { BookCover } from '../components/BookCover'
 import { EmptyState, ErrorNote, PageHeading, Spinner } from '../components/ui'
 import { useRequiredSession } from '../useSession'
-import { btnPrimary, btnSecondary, cardClass, inputClass } from '../styles'
+import { btnPrimary, btnSecondary, cardClass, cardLift, inputClass } from '../styles'
 
 export default function Vote() {
   const session = useRequiredSession()
@@ -80,24 +80,26 @@ function NominationRow({
   }
 
   return (
-    <li className={`${cardClass} flex flex-wrap gap-4 ${leading ? 'ring-2 ring-amber-600/40' : ''}`}>
+    <li className={`${cardClass} ${cardLift} flex flex-wrap gap-4 ${leading ? 'ring-2 ring-burgundy-600/40' : ''}`}>
       <BookCover book={n.book} className="w-16 shrink-0 sm:w-20" />
       <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-center">
         <div className="min-w-0 flex-1">
           {leading && (
-            <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-amber-800">Currently leading</p>
+            <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-burgundy-800">Currently leading</p>
           )}
-          <h3 className="font-serif text-lg font-semibold leading-snug">{n.book.title}</h3>
-          <p className="text-stone-600">by {n.book.author}</p>
-          <p className="mt-1 text-xs text-stone-500">
+          <h3 className="font-serif text-lg font-semibold leading-snug text-ink-900">{n.book.title}</h3>
+          <p className="text-ink-600">by {n.book.author}</p>
+          <p className="mt-1 text-xs text-ink-600">
             {n.book.total_pages ? `${n.book.total_pages} pages · ` : ''}nominated by {n.nominator.name}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
           <p className="min-w-16 text-center" aria-label={`${n.vote_count} votes`}>
-            <span className="block font-serif text-3xl font-semibold leading-none tabular-nums">{n.vote_count}</span>
-            <span className="text-xs text-stone-500">{n.vote_count === 1 ? 'vote' : 'votes'}</span>
+            <span className="block font-serif text-3xl font-semibold leading-none tabular-nums text-ink-900">
+              {n.vote_count}
+            </span>
+            <span className="text-xs text-ink-600">{n.vote_count === 1 ? 'vote' : 'votes'}</span>
           </p>
           <button
             type="button"
@@ -180,7 +182,7 @@ function NominateSearch({ groupId, nominations }: { groupId: number; nominations
       </form>
 
       <div className="mt-4">
-        <h3 className="mb-2 text-sm font-semibold text-stone-500">
+        <h3 className="mb-2 text-sm font-semibold text-ink-600">
           {isSearching ? `Results for “${submitted}”` : 'Popular right now'}
         </h3>
 
@@ -194,7 +196,7 @@ function NominateSearch({ groupId, nominations }: { groupId: number; nominations
             <ErrorNote error={results.error} />
             {!isSearching && (
               // Trending failing shouldn't feel like a dead end: searching still works.
-              <p className="text-sm text-stone-600">You can still search for a book by title above.</p>
+              <p className="text-sm text-ink-600">You can still search for a book by title above.</p>
             )}
             <button type="button" onClick={() => results.refetch()} className={btnSecondary}>
               Try again
@@ -202,7 +204,7 @@ function NominateSearch({ groupId, nominations }: { groupId: number; nominations
           </div>
         )}
         {!results.isFetching && results.data?.length === 0 && (
-          <p className="py-6 text-center text-stone-600">
+          <p className="py-6 text-center text-ink-600">
             {isSearching ? `No books found for “${submitted}”. Try a different title.` : 'No trending books to show right now.'}
           </p>
         )}
@@ -244,13 +246,13 @@ function CandidateRow({
   }
 
   return (
-    <li className={`${cardClass} flex flex-wrap gap-4 !p-4`}>
+    <li className={`${cardClass} ${cardLift} flex flex-wrap gap-4 !p-4`}>
       <BookCover book={candidate} className="w-14 shrink-0" />
       <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-center">
         <div className="min-w-0 flex-1">
-          <h3 className="font-semibold leading-snug">{candidate.title}</h3>
-          <p className="text-sm text-stone-600">by {candidate.author}</p>
-          {!needsPages && <p className="text-xs text-stone-500">{candidate.total_pages} pages</p>}
+          <h3 className="font-semibold leading-snug text-ink-900">{candidate.title}</h3>
+          <p className="text-sm text-ink-600">by {candidate.author}</p>
+          {!needsPages && <p className="text-xs text-ink-600">{candidate.total_pages} pages</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {needsPages && !alreadyNominated && (

@@ -11,7 +11,9 @@ export function BookCover({ book, className = '' }: { book: Pick<Book, 'title' |
         alt={`Cover of ${book.title}`}
         loading="lazy"
         onError={() => setFailed(true)}
-        className={`aspect-[2/3] rounded-md object-cover shadow-md ${className}`}
+        // book-cover: a layered shadow plus faint spine/page-edge highlights, so a
+        // cover reads as a small physical object rather than a flat rectangle.
+        className={`book-cover aspect-[2/3] rounded-sm object-cover ${className}`}
       />
     )
   }
@@ -19,7 +21,7 @@ export function BookCover({ book, className = '' }: { book: Pick<Book, 'title' |
     <div
       role="img"
       aria-label={`No cover available for ${book.title}`}
-      className={`flex aspect-[2/3] items-center justify-center rounded-md bg-amber-100 p-3 text-center font-serif text-sm font-semibold text-amber-900 shadow-md ${className}`}
+      className={`book-cover flex aspect-[2/3] items-center justify-center rounded-sm bg-burgundy-100 p-3 text-center font-serif text-sm font-semibold text-burgundy-800 ${className}`}
     >
       {book.title}
     </div>

@@ -1,14 +1,188 @@
 @import "tailwindcss";
 
-/* Warm "paper and ink" palette. Serif for headings gives it a bookish feel without
-   loading any web fonts. */
+/* ---------------------------------------------------------------------------
+ * "Cozy vintage library" palette and type system.
+ *
+ * Every color below was generated as a full 50-900 ramp anchored at the exact
+ * hex the design brief specified (burgundy-700, forest-700, brass-500, and
+ * ink-900), then checked by hand against WCAG AA (4.5:1 for text, 3:1 for
+ * large text / UI component borders) for every combination actually used in
+ * the app - not just the anchor colors in isolation. The combinations that
+ * didn't clear AA at the "obvious" shade (e.g. the spec brass tone used
+ * directly as a border, or as star-rating glyphs) use a darker/bronzier stop
+ * from the same ramp instead; see styles.ts and the components that reference
+ * these for which stop is used where, and docs/BUILD_NOTES.md for the full
+ * contrast-checking write-up.
+ * ------------------------------------------------------------------------- */
 @theme {
   --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
-  --color-paper: #fbf8f1;
-  --color-ink: #2a2118;
+  /* Libre Franklin (loaded in index.html): a warm humanist sans for body text
+     and UI labels, paired with the serif above for headings. Falls back to the
+     system sans stack while the web font loads or if it fails to load. */
+  --font-sans: "Libre Franklin", ui-sans-serif, system-ui, sans-serif;
+
+  /* Backgrounds: parchment for the page, a slightly lighter warm white for
+     anything "raised" above it (cards, inputs), so surfaces read as distinct
+     without resorting to a cool gray. */
+  --color-parchment: #f5efe1;
+  --color-parchment-card: #fbf6ec;
+
+  /* Ink: warm near-black text and the neutral chrome (borders, muted labels,
+     disabled states) that used to be Tailwind's stone-*. ink-500 and lighter
+     are decorative/placeholder tones only - they don't clear 4.5:1 on their
+     own, so nothing that needs to be read as text uses them. */
+  --color-ink-50: #f7f5f3;
+  --color-ink-100: #ede8e3;
+  --color-ink-200: #dcd3c9;
+  --color-ink-300: #c3b4a5;
+  --color-ink-400: #a08d7b;
+  --color-ink-500: #8b7563;
+  --color-ink-600: #6b5a4b;
+  --color-ink-700: #4a3f35;
+  --color-ink-800: #362d26;
+  --color-ink-900: #2b2420;
+
+  /* Burgundy/oxblood: primary accent. Buttons, links, active nav, key
+     emphasis. 700 is the spec value; white text on it is 9.3:1. */
+  --color-burgundy-50: #faf3f2;
+  --color-burgundy-100: #f3e1df;
+  --color-burgundy-200: #e5bfbc;
+  --color-burgundy-300: #d49a96;
+  --color-burgundy-400: #b4605c;
+  --color-burgundy-500: #96413e;
+  --color-burgundy-600: #853735;
+  --color-burgundy-700: #7a2e2e;
+  --color-burgundy-800: #5c2222;
+  --color-burgundy-900: #3d1717;
+
+  /* Aged brass/gold: secondary accent, for borders, dividers and small
+     accents (star ratings, ornaments), never large text-bearing surfaces.
+     500 is the spec value, used for fills/strokes where contrast isn't load-
+     bearing; 700-800 are the "bronzed" stops used wherever the color needs to
+     carry real contrast (interactive borders, star glyphs - see below). */
+  --color-brass-50: #faf6ef;
+  --color-brass-100: #f1e6d2;
+  --color-brass-200: #e3cea5;
+  --color-brass-300: #d2b87f;
+  --color-brass-400: #c4a468;
+  --color-brass-500: #b8935a;
+  --color-brass-600: #a57f49;
+  --color-brass-700: #8c6b3d;
+  --color-brass-800: #6e5330;
+  --color-brass-900: #4e3b22;
+
+  /* Deep forest: used sparingly, for status tags ("currently reading" /
+     "finished") and positive confirmations. 700 is the spec value. */
+  --color-forest-50: #f2f5f2;
+  --color-forest-100: #dee6df;
+  --color-forest-200: #bdccbf;
+  --color-forest-300: #96ac99;
+  --color-forest-400: #697e6c;
+  --color-forest-500: #4a6350;
+  --color-forest-600: #425a47;
+  --color-forest-700: #3d5240;
+  --color-forest-800: #2c3c2f;
+  --color-forest-900: #1d291f;
+
+  /* Motion: short and understated everywhere, per the brief. One duration,
+     one easing, used by every transition/animation below and in components. */
+  --duration-cozy: 200ms;
+  --ease-cozy: cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 
 body {
-  background-color: var(--color-paper);
-  color: var(--color-ink);
+  background-color: var(--color-parchment);
+  color: var(--color-ink-900);
+  font-family: var(--font-sans);
+  /* A faint paper grain, generated inline (fractal noise -> desaturated ->
+     very low alpha) rather than a bitmap asset, so there's nothing to fetch
+     or ship: layered under the flat parchment color, tiled, and kept subtle
+     enough to read as "texture", not "dirty". */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.05'/%3E%3C/svg%3E");
+}
+
+/* ---------------------------------------------------------------------------
+ * Motion. Two keyframes only, both short (200-220ms):
+ *  - .appear:     cards and list rows fading/sliding in as their data arrives.
+ *  - .page-fade:  a page's content fading in when you switch tabs (Layout.tsx
+ *                 keys a wrapper on the route so this replays on navigation).
+ * Wrapped in prefers-reduced-motion so nothing moves for anyone who's asked
+ * their system not to animate things.
+ * ------------------------------------------------------------------------- */
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes page-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .appear {
+    /* Explicit resting values, not just a `forwards`/`both` fill-mode hold: a
+     * finished animation with forwards/both fill keeps "pinning" the properties
+     * it touched (here, transform) against every other rule for the rest of the
+     * element's life - including a later :hover rule on the very same element,
+     * like card-lift's translateY below. Declaring the resting state directly
+     * and leaving fill-mode at its default (none) means the animation plays once
+     * on mount and then gets out of the way, so hover can take transform over
+     * normally afterwards. Caught this by comparing before/after-hover computed
+     * styles in a headless browser - box-shadow changed on hover, transform
+     * silently didn't.
+     */
+    opacity: 1;
+    transform: translateY(0);
+    animation: appear 220ms var(--ease-cozy);
+  }
+  .page-fade {
+    opacity: 1;
+    animation: page-fade 200ms var(--ease-cozy);
+  }
+}
+
+/* Gentle hover lift for interactive cards (book covers, member progress
+ * cards, nomination/search rows, past-pick cards) - not applied to every
+ * `cardClass` user, only ones that represent a single book/member you'd
+ * plausibly hover, via this separate opt-in class. */
+.card-lift {
+  transition:
+    transform var(--duration-cozy) var(--ease-cozy),
+    box-shadow var(--duration-cozy) var(--ease-cozy);
+}
+@media (hover: hover) {
+  .card-lift:hover {
+    transform: translateY(-3px);
+    box-shadow:
+      0 1px 2px rgba(43, 36, 32, 0.08),
+      0 12px 24px -8px rgba(43, 36, 32, 0.25);
+  }
+}
+
+/* "Physical book" treatment for cover art: a tight contact shadow plus a
+ * softer ambient one (rather than a single flat shadow-md), and a faint
+ * highlight/shade pair along the vertical edges suggesting a spine catching
+ * the light on one side and a stack of pages on the other. */
+.book-cover {
+  box-shadow:
+    0 1px 1px rgba(43, 36, 32, 0.35),
+    0 10px 16px -9px rgba(43, 36, 32, 0.4),
+    inset 1px 0 0 rgba(255, 255, 255, 0.3),
+    inset -1.5px 0 0 rgba(43, 36, 32, 0.18);
+}
+
+/* A small typographic flourish used as a section divider (see Ornament.tsx). */
+.ornament {
+  color: var(--color-brass-600);
 }

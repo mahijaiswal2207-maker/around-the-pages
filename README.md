@@ -166,6 +166,30 @@ Migration `0002` adds that index. If it's ever run against a database that alrea
 - `Comment.author_page_at_post` (above), and a nullable `Book.total_pages` (Open Library often has no page count, so the nominate UI asks for one).
 - The database itself enforces "one current pick per group" (a partial unique index), "one vote per user per nomination" (composite key), "a book can be on the ballot once", and "group names are unique" (all above).
 
+## Visual design: "cozy vintage library"
+
+The look and feel is a warm, literary, secondhand-bookshop palette rather than a stark tech-product one. Everything below lives in `frontend/src/index.css` (tokens, texture, motion), `frontend/src/styles.ts` (shared class strings, member colors), and a handful of small decorative components (`Ornament`, `CornerFlourish`, `BookshelfBackdrop`).
+
+**Palette** (each a full 50-900 Tailwind-style ramp; every combination actually used in the app is checked against WCAG AA - see `docs/BUILD_NOTES.md` for the contrast numbers):
+
+| Role | Hex | Tailwind token |
+| --- | --- | --- |
+| Page background | `#F5EFE1` | `bg-parchment` |
+| Card/input surface | `#FBF6EC` | `bg-parchment-card` |
+| Primary text | `#2B2420` | `text-ink-900` |
+| Muted text | `#6B5A4B` | `text-ink-600` |
+| Primary accent (buttons, links, key highlights) | `#7A2E2E` | `bg-burgundy-700` / `text-burgundy-700` |
+| Secondary accent (borders, dividers, small accents) | `#B8935A` (light tints/fills) or `#8C6B3D`/`#6E5330` (anything needing real contrast - borders, star glyphs) | `bg-brass-500`, `border-brass-700`, `text-brass-800` |
+| Status tags ("currently reading" / "finished") | `#3D5240` | `bg-forest-700` / `text-forest-700` |
+
+Errors and the spoiler-comment badge intentionally stayed plain Tailwind red, not the decorative palette - a warning should read as a warning.
+
+**Type**: headings keep the pre-existing system serif stack (Georgia/Palatino/Iowan Old Style). Body text and UI labels use **Libre Franklin** (Google Fonts, loaded in `index.html`), a warm humanist sans chosen to avoid reading as a default system font.
+
+**Motion**: one shared `appear` animation (fade + 6px slide, 220ms) is baked into every card via `cardClass`, so it applies everywhere automatically; a `page-fade` (200ms) plays on tab switches; an opt-in `card-lift` hover (translateY + deeper shadow, 200ms) is applied to book/member-specific rows only. Everything is wrapped in `prefers-reduced-motion`.
+
+Want to retint something? Change the ramp in `index.css`'s `@theme` block - every component references the named tokens (`burgundy-700`, `forest-100`, etc.), not raw hex, so a palette swap is a one-file change.
+
 ## Deploying later (nothing is set up yet)
 
 The project is laid out so hosting is a configuration exercise, and no host-specific files (Dockerfile, `render.yaml`, `vercel.json`, ...) are included. When you choose a host:

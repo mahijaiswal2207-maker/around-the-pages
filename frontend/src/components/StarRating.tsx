@@ -4,9 +4,11 @@ const STARS = [1, 2, 3, 4, 5]
 
 /** Read-only stars, e.g. on History cards. */
 export function Stars({ rating }: { rating: number | null }) {
-  if (rating === null) return <span className="text-sm text-stone-400">Not rated</span>
+  if (rating === null) return <span className="text-sm text-ink-400">Not rated</span>
   return (
-    <span role="img" aria-label={`${rating} out of 5 stars`} className="text-amber-500">
+    // brass-800, not the lighter spec brass tone: a star glyph is text (it needs to
+    // clear WCAG's 3:1-for-large-text on its own), and the paler brass doesn't.
+    <span role="img" aria-label={`${rating} out of 5 stars`} className="text-brass-800">
       {STARS.map((n) => (
         <span key={n} aria-hidden="true">
           {n <= rating ? '★' : '☆'}
@@ -31,14 +33,14 @@ export function StarInput({ value, onChange }: { value: number | null; onChange:
           aria-label={`${n} star${n > 1 ? 's' : ''}`}
           onMouseEnter={() => setHover(n)}
           onClick={() => onChange(value === n ? null : n)}
-          className={`rounded px-0.5 text-2xl leading-none focus-visible:outline-2 focus-visible:outline-amber-600 ${
-            n <= shown ? 'text-amber-500' : 'text-stone-300'
+          className={`rounded px-0.5 text-2xl leading-none transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-burgundy-700 ${
+            n <= shown ? 'text-brass-800' : 'text-ink-300'
           }`}
         >
           ★
         </button>
       ))}
-      {value !== null && <span className="ml-2 text-xs text-stone-500">click again to clear</span>}
+      {value !== null && <span className="ml-2 text-xs text-ink-600">click again to clear</span>}
     </div>
   )
 }

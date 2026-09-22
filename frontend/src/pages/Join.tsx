@@ -4,6 +4,8 @@ import { Navigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { useGroupLookup } from '../api/hooks'
 import type { Group, JoinResponse } from '../api/types'
+import { BookshelfBackdrop } from '../components/BookshelfBackdrop'
+import { CornerFlourish } from '../components/CornerFlourish'
 import { ErrorNote } from '../components/ui'
 import { useSession } from '../useSession'
 import { btnPrimary, inputClass } from '../styles'
@@ -85,14 +87,19 @@ export default function Join() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4 py-10">
-      <div className="w-full max-w-md">
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-10">
+      {/* Muted, low in the viewport, behind everything: a backdrop suggestion of a
+          shelf of books rather than a literal photo, so it never competes with the
+          form sitting on its own opaque card above it. */}
+      <BookshelfBackdrop className="pointer-events-none absolute inset-x-0 bottom-0 h-56 w-full opacity-40 sm:h-72" />
+
+      <div className="relative w-full max-w-md">
         <div className="mb-8 text-center">
           <p className="text-4xl" aria-hidden="true">
             📚
           </p>
-          <h1 className="mt-2 font-serif text-3xl font-semibold tracking-tight">Around the Pages</h1>
-          <p className="mt-2 text-stone-600">
+          <h1 className="mt-2 font-serif text-3xl font-semibold tracking-tight text-ink-900">Around the Pages</h1>
+          <p className="mt-2 text-ink-600">
             {mode === 'join' && 'Enter your club’s invite code and your name to jump in.'}
             {mode === 'create' && 'Start a new club, then share its invite code with your friends.'}
             {mode === 'recover' && 'Enter your club’s name and the name you joined with, and we’ll look up your invite code.'}
@@ -100,7 +107,12 @@ export default function Join() {
         </div>
 
         {mode === 'recover' ? (
-          <form onSubmit={onRecoverSubmit} className="space-y-4 rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
+          <form
+            onSubmit={onRecoverSubmit}
+            className="relative rounded-2xl border border-brass-200 bg-parchment-card p-6 shadow-sm space-y-4"
+          >
+            <CornerFlourish className="absolute -left-1 -top-1 h-8 w-8" />
+            <CornerFlourish flip className="absolute -right-1 -top-1 h-8 w-8" />
             <div>
               <label htmlFor="recover-group" className="mb-1 block text-sm font-medium">
                 Club name
@@ -138,7 +150,12 @@ export default function Join() {
             </button>
           </form>
         ) : (
-          <form onSubmit={onSubmit} className="space-y-4 rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
+          <form
+            onSubmit={onSubmit}
+            className="relative rounded-2xl border border-brass-200 bg-parchment-card p-6 shadow-sm space-y-4"
+          >
+            <CornerFlourish className="absolute -left-1 -top-1 h-8 w-8" />
+            <CornerFlourish flip className="absolute -right-1 -top-1 h-8 w-8" />
             {mode === 'join' ? (
               <div>
                 <label htmlFor="code" className="mb-1 block text-sm font-medium">
@@ -159,7 +176,7 @@ export default function Join() {
                   className={`${inputClass} font-mono tracking-widest`}
                 />
                 {justRecovered && (
-                  <p role="status" className="mt-1.5 text-xs font-medium text-emerald-700">
+                  <p role="status" className="mt-1.5 text-xs font-medium text-forest-700">
                     Found it! Your invite code is filled in above.
                   </p>
                 )}
@@ -196,7 +213,7 @@ export default function Join() {
                 className={inputClass}
               />
               {mode === 'join' && (
-                <p className="mt-1.5 text-xs text-stone-500">
+                <p className="mt-1.5 text-xs text-ink-600">
                   Been here before? Use the same name to pick up where you left off.
                 </p>
               )}
@@ -210,7 +227,7 @@ export default function Join() {
           </form>
         )}
 
-        <p className="mt-5 text-center text-sm text-stone-600">
+        <p className="mt-5 text-center text-sm text-ink-600">
           {mode === 'recover' ? (
             <button
               type="button"
@@ -218,7 +235,7 @@ export default function Join() {
                 setMode('join')
                 lookup.reset()
               }}
-              className="font-semibold text-amber-800 underline underline-offset-2 hover:text-amber-900"
+              className="font-semibold text-burgundy-800 underline underline-offset-2 transition-colors duration-200 hover:text-burgundy-900"
             >
               Back to joining
             </button>
@@ -231,7 +248,7 @@ export default function Join() {
                   setMode(mode === 'join' ? 'create' : 'join')
                   submit.reset()
                 }}
-                className="font-semibold text-amber-800 underline underline-offset-2 hover:text-amber-900"
+                className="font-semibold text-burgundy-800 underline underline-offset-2 transition-colors duration-200 hover:text-burgundy-900"
               >
                 {mode === 'join' ? 'Start a new club' : 'Join with a code'}
               </button>
@@ -248,7 +265,7 @@ export default function Join() {
                 setMode('recover')
                 lookup.reset()
               }}
-              className="text-stone-500 underline underline-offset-2 hover:text-stone-700"
+              className="text-ink-600 underline underline-offset-2 transition-colors duration-200 hover:text-ink-800"
             >
               Forgot your invite code?
             </button>

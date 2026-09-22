@@ -9,7 +9,7 @@ import { StarInput } from '../components/StarRating'
 import { EmptyState, ErrorNote, PageHeading, Spinner } from '../components/ui'
 import { daysSince, formatDate } from '../format'
 import { useRequiredSession } from '../useSession'
-import { btnPrimary, btnSecondary, cardClass, colorFor, inputClass } from '../styles'
+import { btnPrimary, btnSecondary, cardClass, cardLift, colorFor, inputClass } from '../styles'
 
 export default function Dashboard() {
   const session = useRequiredSession()
@@ -26,7 +26,10 @@ export default function Dashboard() {
         <EmptyState title="Nothing on the shelf right now">
           <p>
             Your club isn’t reading anything at the moment.{' '}
-            <Link to="/vote" className="font-semibold text-amber-800 underline underline-offset-2">
+            <Link
+              to="/vote"
+              className="font-semibold text-burgundy-800 underline underline-offset-2 transition-colors duration-200 hover:text-burgundy-900"
+            >
               Head to Vote for Next
             </Link>{' '}
             to nominate a book and pick the next one together.
@@ -93,17 +96,21 @@ function CurrentBookCard({ pick }: { pick: BookPick }) {
     <section className={`${cardClass} flex flex-col gap-6 sm:flex-row`}>
       <BookCover book={book} className="w-36 self-center sm:w-44 sm:self-start" />
       <div className="flex flex-1 flex-col">
-        <p className="text-xs font-semibold uppercase tracking-wider text-amber-800">Currently reading</p>
-        <h2 className="mt-1 font-serif text-3xl font-semibold leading-tight">{book.title}</h2>
-        <p className="mt-1 text-lg text-stone-600">by {book.author}</p>
+        {/* Forest green, used sparingly, marks the two reading-status states
+            (currently-reading here, "Finished" on History cards). */}
+        <span className="inline-block w-fit rounded-full bg-forest-100 px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-forest-800">
+          Currently reading
+        </span>
+        <h2 className="mt-2 font-serif text-3xl font-semibold leading-tight text-ink-900">{book.title}</h2>
+        <p className="mt-1 text-lg text-ink-600">by {book.author}</p>
         <dl className="mt-4 flex flex-wrap gap-x-8 gap-y-2 text-sm">
           <div>
-            <dt className="text-stone-500">Length</dt>
+            <dt className="text-ink-600">Length</dt>
             <dd className="font-medium">{book.total_pages ? `${book.total_pages} pages` : 'Unknown'}</dd>
           </div>
           {pick.started_at && (
             <div>
-              <dt className="text-stone-500">Started</dt>
+              <dt className="text-ink-600">Started</dt>
               <dd className="font-medium">
                 {formatDate(pick.started_at)}
                 {days !== null && ` · day ${days + 1}`}
@@ -130,15 +137,15 @@ function MemberCard({ progress, total, isMe }: { progress: MemberProgress; total
   const { user, current_page } = progress
   const done = total !== null && current_page >= total
   return (
-    <article className={`${cardClass} ${isMe ? 'ring-2 ring-amber-600/40' : ''}`}>
+    <article className={`${cardClass} ${cardLift} ${isMe ? 'ring-2 ring-burgundy-600/40' : ''}`}>
       <header className="mb-4 flex items-center gap-3">
         <Avatar user={user} />
         <div className="min-w-0">
-          <h3 className="truncate font-semibold">
+          <h3 className="truncate font-semibold text-ink-900">
             {user.name}
-            {isMe && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">you</span>}
+            {isMe && <span className="ml-2 rounded-full bg-brass-100 px-2 py-0.5 text-xs font-medium text-brass-900">you</span>}
           </h3>
-          <p className="text-xs text-stone-500">
+          <p className="text-xs text-ink-600">
             {done ? 'Finished 🎉' : progress.updated_at ? `Updated ${formatDate(progress.updated_at)}` : 'Hasn’t started yet'}
           </p>
         </div>
@@ -183,7 +190,7 @@ function UpdateForm({ pick, mine }: { pick: BookPick; mine: MemberProgress }) {
         <div className="space-y-5">
           <div>
             <label htmlFor="page" className="mb-1 block text-sm font-medium">
-              I’m on page{total !== null && <span className="font-normal text-stone-500"> (of {total})</span>}
+              I’m on page{total !== null && <span className="font-normal text-ink-600"> (of {total})</span>}
             </label>
             <input
               id="page"
@@ -225,7 +232,7 @@ function UpdateForm({ pick, mine }: { pick: BookPick; mine: MemberProgress }) {
             {update.isPending ? 'Saving…' : 'Save'}
           </button>
           {update.isSuccess && (
-            <span role="status" className="text-sm font-medium text-emerald-700">
+            <span role="status" className="text-sm font-medium text-forest-700">
               Saved ✓
             </span>
           )}

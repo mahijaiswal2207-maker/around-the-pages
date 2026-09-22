@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useRequiredSession, useSession } from '../useSession'
 import { btnSecondary } from '../styles'
 
@@ -16,6 +16,7 @@ export function Layout() {
   const session = useRequiredSession()
   const { signOut } = useSession()
   const [copied, setCopied] = useState(false)
+  const location = useLocation()
 
   async function copyInvite() {
     try {
@@ -29,19 +30,19 @@ export function Layout() {
 
   return (
     <div className="min-h-screen">
-      <header className="border-b border-stone-200 bg-white">
+      <header className="border-b border-brass-200 bg-parchment-card">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3">
           <div>
-            <p className="font-serif text-lg font-semibold leading-tight">{session.groupName}</p>
-            <p className="text-xs text-stone-500">Signed in as {session.name}</p>
+            <p className="font-serif text-lg font-semibold leading-tight text-ink-900">{session.groupName}</p>
+            <p className="text-xs text-ink-600">Signed in as {session.name}</p>
           </div>
           <div className="flex items-center gap-2 text-sm">
-            <span className="hidden text-stone-500 sm:inline">Invite code</span>
+            <span className="hidden text-ink-600 sm:inline">Invite code</span>
             <button
               type="button"
               onClick={copyInvite}
               title="Copy invite code"
-              className="rounded-md bg-stone-100 px-2 py-1 font-mono text-xs tracking-wider hover:bg-stone-200"
+              className="rounded-md bg-brass-100 px-2 py-1 font-mono text-xs tracking-wider text-ink-800 transition-colors duration-200 hover:bg-brass-200"
             >
               {copied ? 'Copied!' : session.inviteCode}
             </button>
@@ -58,10 +59,10 @@ export function Layout() {
                   to={l.to}
                   end={l.end}
                   className={({ isActive }) =>
-                    `block whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium ${
+                    `block whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium transition-colors duration-200 ${
                       isActive
-                        ? 'border-amber-700 text-amber-800'
-                        : 'border-transparent text-stone-600 hover:border-stone-300 hover:text-stone-900'
+                        ? 'border-burgundy-700 text-burgundy-800'
+                        : 'border-transparent text-ink-600 hover:border-brass-300 hover:text-ink-900'
                     }`
                   }
                 >
@@ -73,7 +74,13 @@ export function Layout() {
         </nav>
       </header>
       <main className="mx-auto max-w-6xl px-4 py-8">
-        <Outlet />
+        {/* Keyed on the route so each page's content plays a soft fade-in when you
+            switch tabs. Different pages are already different component types (React
+            remounts on navigation regardless), so the key isn't load-bearing for that -
+            it's here so this replays even if that ever stops being true. */}
+        <div key={location.pathname} className="page-fade">
+          <Outlet />
+        </div>
       </main>
     </div>
   )

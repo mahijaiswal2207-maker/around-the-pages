@@ -8,7 +8,7 @@ import { Stars } from '../components/StarRating'
 import { EmptyState, ErrorNote, PageHeading, Spinner } from '../components/ui'
 import { formatDate } from '../format'
 import { useRequiredSession } from '../useSession'
-import { cardClass } from '../styles'
+import { cardClass, cardLift } from '../styles'
 
 export default function History() {
   const session = useRequiredSession()
@@ -25,7 +25,10 @@ export default function History() {
           <p>
             When your club finishes a book, it lands here with everyone’s ratings and thoughts. Mark the current book as
             finished from the{' '}
-            <Link to="/" className="font-semibold text-amber-800 underline underline-offset-2">
+            <Link
+              to="/"
+              className="font-semibold text-burgundy-800 underline underline-offset-2 transition-colors duration-200 hover:text-burgundy-900"
+            >
               Dashboard
             </Link>
             .
@@ -53,20 +56,25 @@ function PastPickCard({ pick }: { pick: BookPick }) {
   const average = rated.length ? rated.reduce((sum, p) => sum + (p.rating ?? 0), 0) / rated.length : null
 
   return (
-    <article className={cardClass}>
+    <article className={`${cardClass} ${cardLift}`}>
       <header className="flex gap-4">
         <BookCover book={book} className="w-24 shrink-0" />
         <div className="min-w-0">
-          <h2 className="font-serif text-xl font-semibold leading-snug">{book.title}</h2>
-          <p className="text-stone-600">by {book.author}</p>
-          <p className="mt-2 text-sm text-stone-500">
+          {/* Forest green again, the softer/settled variant of the Dashboard's
+              "Currently reading" tag: same status-tag language, past tense. */}
+          <span className="inline-block w-fit rounded-full border border-forest-200 bg-forest-50 px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-forest-700">
+            Finished
+          </span>
+          <h2 className="mt-1.5 font-serif text-xl font-semibold leading-snug text-ink-900">{book.title}</h2>
+          <p className="text-ink-600">by {book.author}</p>
+          <p className="mt-2 text-sm text-ink-600">
             {pick.started_at && formatDate(pick.started_at)}
             {pick.started_at && pick.finished_at && ' → '}
             {pick.finished_at && formatDate(pick.finished_at)}
           </p>
           {average !== null && (
-            <p className="mt-2 text-sm text-stone-600">
-              Club average <span className="font-semibold text-stone-900">{average.toFixed(1)}</span> / 5
+            <p className="mt-2 text-sm text-ink-600">
+              Club average <span className="font-semibold text-ink-900">{average.toFixed(1)}</span> / 5
             </p>
           )}
         </div>
@@ -98,31 +106,31 @@ function MemberOpinion({ progress }: { progress: MemberProgress }) {
   const isLong = note.length > LONG_NOTE
 
   return (
-    <li className="rounded-xl bg-stone-50 p-3">
+    <li className="rounded-xl bg-ink-50 p-3">
       <div className="flex items-center gap-2">
         <Avatar user={progress.user} size="sm" />
-        <span className="truncate text-sm font-semibold">{progress.user.name}</span>
+        <span className="truncate text-sm font-semibold text-ink-900">{progress.user.name}</span>
       </div>
       <div className="mt-1.5">
         <Stars rating={progress.rating} />
       </div>
       {note ? (
         <>
-          <p className={`mt-1.5 whitespace-pre-wrap break-words text-sm text-stone-700 ${expanded ? '' : 'line-clamp-4'}`}>
+          <p className={`mt-1.5 whitespace-pre-wrap break-words text-sm text-ink-700 ${expanded ? '' : 'line-clamp-4'}`}>
             {note}
           </p>
           {isLong && (
             <button
               type="button"
               onClick={() => setExpanded(!expanded)}
-              className="mt-1 text-xs font-semibold text-amber-800 hover:underline"
+              className="mt-1 text-xs font-semibold text-burgundy-800 transition-colors duration-200 hover:underline"
             >
               {expanded ? 'Show less' : 'Read more'}
             </button>
           )}
         </>
       ) : (
-        <p className="mt-1.5 text-sm italic text-stone-400">No thoughts shared</p>
+        <p className="mt-1.5 text-sm italic text-ink-500">No thoughts shared</p>
       )}
     </li>
   )

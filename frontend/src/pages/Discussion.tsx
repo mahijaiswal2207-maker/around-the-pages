@@ -25,7 +25,10 @@ export default function Discussion() {
         <EmptyState title="No book to discuss yet">
           <p>
             Once your club starts a book, its thread will live here.{' '}
-            <Link to="/vote" className="font-semibold text-amber-800 underline underline-offset-2">
+            <Link
+              to="/vote"
+              className="font-semibold text-burgundy-800 underline underline-offset-2 transition-colors duration-200 hover:text-burgundy-900"
+            >
               Pick the next one
             </Link>
             .
@@ -41,13 +44,13 @@ export default function Discussion() {
   return (
     <>
       <PageHeading title="Discussion">
-        <p className="text-stone-600">
-          <span className="font-serif font-semibold text-stone-900">{pick.book.title}</span> · you’re on page {myPage}
+        <p className="text-ink-600">
+          <span className="font-serif font-semibold text-ink-900">{pick.book.title}</span> · you’re on page {myPage}
           {total !== null && ` of ${total}`}
         </p>
       </PageHeading>
 
-      <p className="mb-5 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900">
+      <p className="mb-5 rounded-lg bg-brass-50 px-4 py-3 text-sm text-brass-900">
         Comments marked as spoilers stay hidden until you’ve read as far as the person who wrote them.{' '}
         <Link to="/" className="font-semibold underline underline-offset-2">
           Update your progress
@@ -77,7 +80,7 @@ function CommentShell({ comment, children }: { comment: Comment; children: React
       <header className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <Avatar user={comment.user} size="sm" />
         <span className="font-semibold">{comment.user.name}</span>
-        <time dateTime={comment.created_at} className="text-xs text-stone-500">
+        <time dateTime={comment.created_at} className="text-xs text-ink-600">
           {formatDateTime(comment.created_at)}
         </time>
         {comment.spoiler_flag && (
@@ -121,12 +124,12 @@ function GatedComment({ comment, myPage }: { comment: Comment; myPage: number })
     <CommentShell comment={comment}>
       {/* min-h gives the overlay (message + button) room even when the placeholder
           text only wraps to a line or two on a wide screen. */}
-      <div className="relative min-h-28 overflow-hidden rounded-lg bg-stone-100">
+      <div className="relative min-h-28 overflow-hidden rounded-lg bg-ink-100">
         <p aria-hidden="true" className="select-none px-4 py-3 blur-sm">
           {PLACEHOLDER} {PLACEHOLDER}
         </p>
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-stone-100/60 px-4 text-center">
-          <p className="text-sm font-medium text-stone-800">
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-ink-100/60 px-4 text-center">
+          <p className="text-sm font-medium text-ink-800">
             Spoiler hidden: written at page {comment.author_page_at_post}, and you’re on page {myPage}.
           </p>
           <button type="button" onClick={() => reveal.mutate()} disabled={reveal.isPending} className={`${btnSecondary} !py-1`}>
@@ -182,11 +185,11 @@ function CommentBox({ pickId, myPage }: { pickId: number; myPage: number }) {
             type="checkbox"
             checked={spoiler}
             onChange={(e) => setSpoiler(e.target.checked)}
-            className="mt-0.5 h-4 w-4 accent-amber-700"
+            className="mt-0.5 h-4 w-4 accent-burgundy-700"
           />
           <span>
             <span className="font-medium">Contains spoilers</span>
-            <span className="text-stone-500">
+            <span className="text-ink-600">
               {' '}
               (hidden from anyone who hasn’t reached page {myPage} yet)
             </span>
@@ -195,7 +198,7 @@ function CommentBox({ pickId, myPage }: { pickId: number; myPage: number }) {
         {spoiler && myPage === 0 && (
           // The gate compares against the author's page when they post, and page 0
           // hides nothing, so a spoiler flag without logged progress would be a no-op.
-          <p role="note" className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <p role="note" className="mt-2 rounded-md bg-brass-50 px-3 py-2 text-xs text-brass-900">
             You haven’t logged any progress yet, so this won’t be hidden from anyone.{' '}
             <Link to="/" className="font-semibold underline underline-offset-2">
               Update your page first

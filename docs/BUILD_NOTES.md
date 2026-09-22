@@ -171,3 +171,59 @@ Backend: `pytest` 59 passed (up from 54), including the mutation-tested "shared,
 Browser verification hit a real snag worth recording: my first attempt reused `localhost:8000`, which turned out to already be running someone else's `uvicorn --reload` process (started earlier that day, most likely the user's own dev server, going by the repo-matching cwd and a `.env` with their real contact email filled in) - my own backend failed to bind and I didn't notice, so my test traffic went through *that* server instead, including two throwaway groups it wrote into the shared `book_club` database alongside what turned out to be real user data (a club called "Taco Bells" that I did not create). Caught it before it caused any real harm: found the extra groups, deleted only the ones I'd created by id (not touching "Taco Bells" or anything under it), and switched all verification to a fully separate setup from then on - a scratch database created and dropped just for this (`book_club_manual_verify`), a backend on a different port pointed at it, a frontend on a different port pointed at that backend. Confirmed the dev database was back to exactly its prior state (`select * from groups` -> only "Taco Bells") before moving on.
 
 With that isolated stack: the default "Popular right now" view loads 20 real books with no search typed; typing and submitting a query swaps to live search results; clearing the box swaps back to the same trending list instantly (asserted the first card's title is unchanged, confirming it came from cache, not a re-fetch); searching again afterwards still works. Screenshots reviewed by hand for all three states, plus a fourth with the trending route mocked to fail, confirming the fallback is the graceful message + "still search" hint + "Try again" (never a blank section) and the rest of the page - nav, ballot, search box - keeps rendering normally around it. The full 23-step original regression suite was also re-run against this same isolated stack and still passes. None of the verification scripts or scratch database are part of the repository.
+
+## Round 4: "cozy vintage library" visual redesign
+
+**Scope:** styling, layout polish and light motion only - no route, schema, or behavior changes. Confirmed at the end by re-running the full backend suite (59 passed, unchanged) and the original 23-step browser regression (unchanged) against the redesigned frontend.
+
+### Palette: generated as full ramps, then contrast-checked, not eyeballed
+
+**Files:** `frontend/src/index.css`, `frontend/src/styles.ts`
+
+The brief gave four anchor colors (parchment background, burgundy primary, brass secondary, forest status, ink text) as approximate ranges. Turning each into a usable palette meant two things beyond picking a single hex: a full 50-900 tonal ramp for hover states, tints and borders, and a check that every combination actually used in the app clears WCAG AA (4.5:1 text, 3:1 large text/UI borders) - not just the anchor color in isolation.
+
+I did this with a small Python script (`relative_luminance`/`contrast` per the WCAG formula) rather than by eye, and it caught two real problems before they shipped:
+
+- The spec brass tone (`#B8935A`) used directly as an input/button border only reaches ~2.5:1 against the parchment background - well short of the 3:1 a UI component boundary needs. Fixed by using a darker "bronzed" stop from the same ramp (`brass-700`, `#8C6B3D`, ~4.3:1) for anything that's actually a border people need to see, while the lighter spec tone is still used freely for backgrounds/fills where contrast isn't load-bearing.
+- The same brass tone used as the color of the star-rating glyphs (`★`) fails for the same reason - a glyph is text, so it needs 3:1 at minimum. Fixed the same way: `brass-800` for anything that's a colored character, not a fill.
+
+Every other anchor cleared AA with room to spare once mapped to a sensible ramp position (white on burgundy-700: 9.3:1; white on forest-700: 8.5:1; ink-900 on parchment: 13.3:1). The full verified palette:
+
+| Token | Hex | Used for |
+| --- | --- | --- |
+| `parchment` | `#F5EFE1` | page background |
+| `parchment-card` | `#FBF6EC` | card/input surfaces (a touch lighter than the page, so surfaces read as raised without a stark white) |
+| `ink-900` | `#2B2420` | primary text (spec exact) |
+| `ink-600` | `#6B5A4B` | muted/secondary text (replaces the old `stone-500/600`) |
+| `ink-50…400` | - | subtle borders, disabled states, placeholder-only text |
+| `burgundy-700` | `#7A2E2E` | primary buttons, links, active nav, "key highlight" labels (spec exact) |
+| `burgundy-800` | `#5C2222` | primary button hover |
+| `brass-500` | `#B8935A` | decorative fills/strokes, "you" and info-banner tints (spec exact) |
+| `brass-700/800` | `#8C6B3D` / `#6E5330` | anything brass that must carry real contrast: input/button borders, star-rating glyphs |
+| `forest-700` | `#3D5240` | status tags - "Currently reading" (filled) and "Finished" (outlined) - and "Saved ✓" (spec exact) |
+
+Errors and the spoiler-comment badge deliberately stayed in Tailwind's ordinary `red-*`: a warning should read as a warning at a glance, not as "one more brass-toned note" - a considered exception to "move everything onto the new palette", not an oversight.
+
+The 12-color member-avatar palette (`memberColors` in `styles.ts`) got the same treatment: hand-picked "dusty" tones (desaturated, warm-leaning - dusty rose, slate blue, sage, plum, terracotta, teal, ochre, periwinkle, moss, brick, heather, mustard) instead of Tailwind's saturated stock swatches, each avatar's text-on-background pair individually contrast-checked (all clear 5.6:1+).
+
+### Typography
+
+Headings keep the existing system serif stack (Georgia/Palatino/Iowan Old Style) - the brief said it was already working, so it wasn't touched. Body text and UI labels now use **Libre Franklin** (Google Fonts, weights 400/500/600/700, loaded via `<link>` in `index.html` with a `ui-sans-serif` fallback), a warm humanist sans that reads as deliberately chosen rather than "whatever the OS defaults to" - the brief's explicit ask. Verified the swap actually took effect (not just "looks about right" in a screenshot) by reading `getComputedStyle(document.body).fontFamily` in a real browser.
+
+### Texture and imagery
+
+- **Paper grain**: a single inline SVG data-URI (`feTurbulence` -> desaturate -> 5% opacity), layered as the `body`'s own `background-image` under the flat parchment color. No asset to fetch or ship; kept low enough to read as texture, not noise.
+- **Join-screen backdrop** (`BookshelfBackdrop.tsx`): a shelf of ~36 book spines as plain SVG `<rect>`s, muted tints from the palette's light ramp stops, positioned behind the join card at low opacity. Deliberately a hand-authored, fixed layout (not `Math.random()` at render time, not a fetched stock photo - no licensing risk, nothing external to load) so it's reviewable like any other code and never shifts between renders.
+- **"Physical book" covers** (`.book-cover` in `index.css`, used by `BookCover.tsx`): a layered shadow (tight contact shadow + softer ambient one) plus faint inset highlight/shadow on the left/right edges suggesting a spine catching light and a stack of pages, replacing the flat `shadow-md` rectangle.
+- **Ornament** (`Ornament.tsx`): a small brass flourish under every page's `<h1>` via `PageHeading` - one shared touch applied automatically everywhere, rather than bespoke decoration per page.
+- **CornerFlourish** (`CornerFlourish.tsx`): a small rounded corner mark, mirrored in pairs on the join screen's card corners (bookplate framing), not used elsewhere - kept to the one screen the brief called out, so it stays a detail rather than becoming visual noise.
+
+### Motion
+
+One animation (`appear`: opacity + 6px slide, 220ms) baked directly into `cardClass`, so every card/list-row across every page picks it up automatically without a separate change per component - it only plays once, on actual DOM insertion (e.g. a loading spinner being replaced by real content), not on every re-render of an already-mounted card. A second (`page-fade`: opacity only, 200ms) plays on tab switches, via a wrapper in `Layout.tsx` keyed on the route. An opt-in `card-lift` class (translateY(-3px) + deepened shadow on hover, 200ms) is applied selectively to book-cover-bearing rows (member progress cards, nomination/search rows, past-pick cards) - not to every card, since a static form or info panel lifting on hover would be a false affordance. All durations sit at 200-220ms per the brief's "short and understated" instruction, and everything is wrapped in `@media (prefers-reduced-motion: no-preference)`.
+
+**A real bug caught here, not just a screenshot check:** the entrance animation and the hover-lift both wanted to control `transform` on the same elements. `.appear` was declared with `animation: appear 220ms ... both` - the `both` fill-mode keeps "pinning" the properties an animation touched at their final keyframe value for the rest of the element's life, overriding any later rule for that same property, including a `:hover` rule. The box-shadow half of the hover effect worked (nothing else was touching box-shadow); the translateY half silently didn't. I found this by reading `getComputedStyle(...).transform` before and after a programmatic hover in a real headless browser rather than trusting a screenshot - the "before" and "after" screenshots looked close enough at a glance to almost miss it. Fixed by giving `.appear` its resting state as plain declarations (`opacity: 1; transform: translateY(0)`) instead of relying on fill-mode to hold them, and dropping `both` - the animation still plays once on mount, but stops "owning" `transform` once it's done, so `:hover` can take over normally. Re-verified with the same computed-style check (now shows `translateY(-3px)` on hover) and re-screenshotted to confirm it's visible, not just numerically present.
+
+### Verification
+
+`pytest` 59 passed (unchanged - no backend files touched this round); `alembic check` clean; `tsc` / `vite build` / `oxlint` clean; a repo-wide grep confirmed no old `stone-*`/`amber-*`/decorative-color classes remained outside the three deliberately-kept `red-*` warning usages. Built a populated scratch club (4 members with varied progress including one who hadn't started, a gated spoiler comment, a finished book with ratings and mixed-length notes, a two-item ballot with votes) against an isolated database/backend/frontend, then screenshotted every page - Join (all three modes: join/create/recover) and Dashboard/Discussion/History/Vote/Settings - at both 1280px and 375px widths, asserting zero horizontal overflow on every one (checked at a realistic viewport height too, after an inflated test-viewport height made the join screen's backdrop gap look artificially large in an early pass). Captured and reviewed hover states for member cards, nomination rows, and both button variants. Directly read back computed styles (background/border/text colors, font-family) in the browser against the intended hex values to confirm the Tailwind theme tokens resolved correctly end-to-end, not just "looked right". Re-ran the original 23-step two-user regression suite against the redesigned frontend to confirm no functional regression. The scratch database and isolated backend/frontend ports were torn down afterward; the shared dev database was never touched this round.
