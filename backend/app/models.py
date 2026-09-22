@@ -52,6 +52,14 @@ class Group(Base):
         back_populates="group", cascade="all, delete-orphan"
     )
 
+    __table_args__ = (
+        # Case-insensitive: a functional index on lower(name), not a plain UNIQUE on
+        # name, so "Page Turners" and "page turners" collide. The route checks this
+        # first and returns a friendly 409; this index is the race-proof backstop for
+        # two people submitting the same name at once (see routers/groups.py).
+        Index("uq_groups_name_lower", text("lower(name)"), unique=True),
+    )
+
 
 class GroupMember(Base):
     __tablename__ = "group_members"

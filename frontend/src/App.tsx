@@ -5,6 +5,7 @@ import Dashboard from './pages/Dashboard'
 import Discussion from './pages/Discussion'
 import History from './pages/History'
 import Join from './pages/Join'
+import Settings from './pages/Settings'
 import Vote from './pages/Vote'
 
 export default function App() {
@@ -17,6 +18,7 @@ export default function App() {
           <Route path="discussion" element={<Discussion />} />
           <Route path="history" element={<History />} />
           <Route path="vote" element={<Vote />} />
+          <Route path="settings" element={<Settings />} />
           {/* Unknown URLs fall back to the dashboard rather than a blank page. */}
           <Route path="*" element={<Dashboard />} />
         </Route>

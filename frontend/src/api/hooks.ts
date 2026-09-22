@@ -4,6 +4,8 @@ import type {
   Book,
   BookCandidate,
   Comment,
+  Group,
+  Member,
   MemberProgress,
   Nomination,
   BookPick,
@@ -56,6 +58,15 @@ export function useComments(pickId: number | undefined) {
     enabled: pickId !== undefined,
     // Cheap "live-ish" thread without websockets: pick up friends' new comments.
     refetchInterval: 20_000,
+  })
+}
+
+/** The group's roster, in join order. Used by both the Dashboard/History layouts
+ * (which need to know how many members to lay out for) and the Settings page. */
+export function useMembers(groupId: number) {
+  return useQuery({
+    queryKey: ['members', groupId],
+    queryFn: () => api<Member[]>(`/groups/${groupId}/members`),
   })
 }
 
@@ -146,6 +157,18 @@ export function useNominate(groupId: number) {
       })
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['nominations', groupId] }),
+  })
+}
+
+/**
+ * "Forgot your invite code?" recovery: group name + your name -> the group (which
+ * carries invite_code). A mutation rather than a query because it's a one-shot
+ * lookup triggered by a form submit, not something to cache or refetch.
+ */
+export function useGroupLookup() {
+  return useMutation({
+    mutationFn: (input: { group_name: string; member_name: string }) =>
+      api<Group>('/groups/lookup', { query: input }),
   })
 }
 

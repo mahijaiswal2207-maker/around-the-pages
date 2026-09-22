@@ -12,8 +12,21 @@ def test_create_group_generates_invite_code(client):
     assert body["name"] == "Page Turners"  # whitespace trimmed/collapsed
     assert len(body["invite_code"]) == 8
 
-    codes = {client.post("/groups", json={"name": "x"}).json()["invite_code"] for _ in range(5)}
+    codes = {client.post("/groups", json={"name": f"Club {i}"}).json()["invite_code"] for i in range(5)}
     assert len(codes) == 5
+
+
+def test_group_names_are_unique_case_insensitively(client):
+    first = client.post("/groups", json={"name": "Page Turners"})
+    assert first.status_code == 201
+
+    for variant in ["Page Turners", "PAGE TURNERS", "  page turners  "]:
+        dupe = client.post("/groups", json={"name": variant})
+        assert dupe.status_code == 409
+        assert "already taken" in dupe.json()["detail"].lower()
+
+    # Names only need to be unique from each other, not globally special.
+    assert client.post("/groups", json={"name": "Page Turners Two"}).status_code == 201
 
 
 def test_lookup_by_invite_code_is_case_insensitive(client):
@@ -21,6 +34,48 @@ def test_lookup_by_invite_code_is_case_insensitive(client):
     r = client.get(f"/groups/{group['invite_code'].lower()}")
     assert r.status_code == 200 and r.json()["id"] == group["id"]
     assert client.get("/groups/NOPE1234").status_code == 404
+
+
+# --- "forgot invite code" recovery ------------------------------------------
+
+
+def test_forgot_code_lookup_finds_invite_code(client):
+    club = Club(client, "Page Turners")
+    club.join("Ann")
+
+    r = club.client.get("/groups/lookup", params={"group_name": "page turners", "member_name": "ANN"})
+    assert r.status_code == 200
+    assert r.json()["invite_code"] == club.invite_code
+    assert r.json()["name"] == "Page Turners"
+
+
+def test_forgot_code_lookup_rejects_unknown_group_or_member_identically(client):
+    club = Club(client, "Page Turners")
+    club.join("Ann")
+
+    no_group = club.client.get("/groups/lookup", params={"group_name": "Nope", "member_name": "Ann"})
+    no_member = club.client.get(
+        "/groups/lookup", params={"group_name": "Page Turners", "member_name": "Nobody"}
+    )
+    assert no_group.status_code == no_member.status_code == 404
+    # Same message either way, so a guess can't be used to probe which groups exist.
+    assert no_group.json()["detail"] == no_member.json()["detail"]
+
+
+def test_forgot_code_lookup_does_not_leak_across_groups(client):
+    a = Club(client, "Club A")
+    a.join("Ann")
+    b = Club(client, "Club B")
+    b.join("Ben")
+
+    # Ann is not a member of Club B.
+    r = a.client.get("/groups/lookup", params={"group_name": "Club B", "member_name": "Ann"})
+    assert r.status_code == 404
+
+
+def test_forgot_code_lookup_requires_query_params(client):
+    assert client.get("/groups/lookup").status_code == 422
+    assert client.get("/groups/lookup", params={"group_name": "X"}).status_code == 422
 
 
 def test_join_creates_user_and_returns_ids(client):

@@ -1,11 +1,11 @@
-# Book Club Dashboard
+# Around the Pages
 
-A small web app for a book club (built with four people in mind, but nothing limits it to four): see what everyone is reading and how far along they are, discuss the book without spoiling it for slower readers, look back at past books and everyone's ratings, and vote on what to read next.
+A small web app for a book club, of any size: see what everyone is reading and how far along they are, discuss the book without spoiling it for slower readers, look back at past books and everyone's ratings, and vote on what to read next.
 
 - **Backend:** FastAPI, SQLAlchemy 2, Alembic, Postgres (`backend/`)
 - **Frontend:** React 19, Vite, TypeScript, Tailwind CSS 4, TanStack Query (`frontend/`)
 
-There are no accounts or passwords. Someone creates a club, gets an **invite code**, and friends join with the code plus a name. See [How identity works](#how-identity-works-no-real-auth).
+There are no accounts or passwords. Someone creates a club, gets an **invite code**, and friends join with the code plus a name. Lost the code? The join screen's "Forgot your invite code?" link looks it up from the club name and your name. See [How identity works](#how-identity-works-no-real-auth).
 
 ## Repository layout
 
@@ -25,7 +25,7 @@ backend/
 frontend/
   src/
     api/               fetch wrapper, TypeScript types, TanStack Query hooks
-    pages/             Join, Dashboard, Discussion, History, Vote
+    pages/             Join, Dashboard, Discussion, History, Vote, Settings
     components/        Layout, route guard, and shared UI pieces
 ```
 
@@ -115,11 +115,11 @@ The suite runs against real Postgres because the guarantees that matter (one cur
 
 ## API overview
 
-Interactive documentation is served at `/docs` when the backend is running. All routes except the three marked *public* require an `X-User-Id` header (the frontend adds it automatically) and only expose data for groups the caller belongs to.
+Interactive documentation is served at `/docs` when the backend is running. All routes except those marked *public* require an `X-User-Id` header (the frontend adds it automatically) and only expose data for groups the caller belongs to.
 
 | Area | Routes |
 | --- | --- |
-| Groups | `POST /groups` (*public*), `GET /groups/{invite_code}` (*public*), `POST /groups/{invite_code}/join` (*public*), `GET /groups/{group_id}/members` |
+| Groups | `POST /groups` (*public*), `GET /groups/lookup?group_name=&member_name=` (*public*, "forgot invite code"), `GET /groups/{invite_code}` (*public*), `POST /groups/{invite_code}/join` (*public*), `GET /groups/{group_id}/members` |
 | Books | `GET /books/search?q=`, `POST /books`, `GET /books/{id}` |
 | Picks | `POST /groups/{group_id}/picks`, `GET /groups/{group_id}/picks?status=`, `GET /picks/{id}`, `PATCH /picks/{id}` |
 | Progress | `GET /picks/{id}/progress`, `PUT /picks/{id}/progress` |
@@ -143,12 +143,23 @@ A comment marked as a spoiler is hidden from a viewer when **the viewer's curren
 - A gated comment **stays in the list** with `is_gated: true` but **its text is withheld by the server** (`content: null`), so nothing is hidden by CSS alone. "Reveal anyway" is a separate request, `GET /comments/{id}`.
 - Someone with no progress counts as page 0, and a spoiler posted at page 0 hides nothing from anyone. The comment box warns about this.
 
+### Group names are unique, and what that means for existing data
+
+`groups.name` is unique, case-insensitively (`Page Turners` and `page turners` collide), enforced by a functional index (`uq_groups_name_lower` on `lower(name)`), not just an application-level check — two people submitting the same name at the same moment still can't both succeed. This is also what makes the "forgot invite code" lookup safe: matching a group by name only returns the right group because there can only ever be one.
+
+Migration `0002` adds that index. If it's ever run against a database that already has duplicate group names, **it refuses to run**: it lists every conflicting group (id and name) in the error and makes no changes, rather than silently renaming, merging or deleting anyone's club. Resolve the conflicts by hand (rename one, or decide how to merge two real clubs, given the fan-out into their picks/comments/nominations) and re-run `alembic upgrade head`.
+
+### "Forgot your invite code?"
+
+`GET /groups/lookup?group_name=&member_name=` returns a group's invite code given its name and a member's name (case-insensitive exact match on both). It returns the *same* generic "no matching member found" error whether the group doesn't exist or that name simply isn't a member of it — distinguishing the two would let someone probe which club names are taken.
+
 ### Additions beyond the original spec
 
 - `POST /nominations/{id}/promote`: turns a nominated book into the current pick and removes it from the ballot, atomically. Without it, voting has no outcome.
 - A **Start a new club** option on the join screen, plus **Start reading** (Vote page) and **Mark as finished** (Dashboard) buttons. Without them, the only way to get a club started or to move a book into History would be calling the API by hand.
+- A **Settings** page (member-only, reachable from the nav): the group's name, its invite code with a copy button, and the member roster.
 - `Comment.author_page_at_post` (above), and a nullable `Book.total_pages` (Open Library often has no page count, so the nominate UI asks for one).
-- The database itself enforces "one current pick per group" (a partial unique index), "one vote per user per nomination" (composite key), and "a book can be on the ballot once".
+- The database itself enforces "one current pick per group" (a partial unique index), "one vote per user per nomination" (composite key), "a book can be on the ballot once", and "group names are unique" (all above).
 
 ## Deploying later (nothing is set up yet)
 

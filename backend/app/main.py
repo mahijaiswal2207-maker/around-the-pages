@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.routers import books, comments, groups, nominations, picks, progress
 
-app = FastAPI(title="Book Club Dashboard API", version="0.1.0")
+app = FastAPI(title="Around the Pages API", version="0.1.0")
 
 # The React app is served from a different origin than this API (Vite on :5173 in
 # dev, a static host in production), so the browser enforces CORS. The allowed

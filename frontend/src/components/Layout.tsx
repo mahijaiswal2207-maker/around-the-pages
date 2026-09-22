@@ -8,6 +8,7 @@ const links = [
   { to: '/discussion', label: 'Discussion' },
   { to: '/history', label: 'History' },
   { to: '/vote', label: 'Vote for Next' },
+  { to: '/settings', label: 'Settings' },
 ]
 
 /** Shared chrome for every signed-in page: header, nav, and the page outlet. */

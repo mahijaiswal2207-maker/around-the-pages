@@ -76,7 +76,10 @@ function PastPickCard({ pick }: { pick: BookPick }) {
         {progress.isPending && <Spinner label="Loading ratings…" />}
         {progress.isError && <ErrorNote error={progress.error} />}
         {progress.data && (
-          <ul className="grid gap-3 sm:grid-cols-2">
+          // auto-fit, same approach as the Dashboard's progress bars: one card per
+          // member, as many per row as fit, wrapping rather than a column count
+          // tuned for any particular club size.
+          <ul className="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3">
             {progress.data.map((p) => (
               <MemberOpinion key={p.user.id} progress={p} />
             ))}

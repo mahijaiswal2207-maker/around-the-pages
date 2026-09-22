@@ -2,8 +2,9 @@
 
 import secrets
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
 from app.deps import DB, MemberGroup
@@ -32,16 +33,69 @@ def _normalise_code(code: str) -> str:
     return code.strip().upper()
 
 
+_NAME_TAKEN = "This group name is already taken, please choose another"
+
+
 @router.post("", response_model=GroupOut, status_code=status.HTTP_201_CREATED)
 def create_group(body: GroupCreate, db: DB) -> Group:
     """Create a group with a freshly generated invite code.
 
     Deliberately unauthenticated: there are no users yet at this point. The creator
     then joins their own group through the normal join route like everyone else.
+
+    Group names are unique, case-insensitively: this friendly pre-check catches the
+    common case, and the database's own `uq_groups_name_lower` index (see
+    app/models.py) is the race-proof backstop if two people submit the same name at
+    the same moment. Names being unique is also what makes the "forgot invite code"
+    lookup below safe: without it, looking a group up by name could return the wrong
+    one, or several.
     """
+    exists = db.scalar(select(Group.id).where(func.lower(Group.name) == body.name.lower()))
+    if exists is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, _NAME_TAKEN)
+
     group = Group(name=body.name, invite_code=_generate_invite_code(db))
     db.add(group)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if "uq_groups_name_lower" in str(exc.orig):
+            raise HTTPException(status.HTTP_409_CONFLICT, _NAME_TAKEN) from exc
+        raise
+    return group
+
+
+_NO_MATCH = "No matching member found. Check the group name and your name, then try again."
+
+
+# Declared before "/{invite_code}" so "lookup" is never parsed as an invite code.
+@router.get("/lookup", response_model=GroupOut)
+def lookup_invite_code(
+    db: DB,
+    group_name: str = Query(min_length=1, max_length=120),
+    member_name: str = Query(min_length=1, max_length=80),
+) -> Group:
+    """"Forgot your invite code?" recovery: group name + your name -> the group (and
+    its invite_code, which is what the join screen actually wants).
+
+    Matching the group by name exactly (case-insensitively) only became safe once
+    group names were made unique (see the 0002 migration and create_group above);
+    before that, two groups could share a name and this could return the wrong one.
+
+    Both failure cases - no such group, or that name isn't a member of it - return
+    the same generic message. Distinguishing them would let someone probe which
+    group names exist by trying member names against them.
+    """
+    group = db.scalar(select(Group).where(func.lower(Group.name) == group_name.strip().lower()))
+    is_member = group is not None and db.scalar(
+        select(GroupMember.user_id)
+        .join(User, User.id == GroupMember.user_id)
+        .where(GroupMember.group_id == group.id, func.lower(User.name) == member_name.strip().lower())
+    ) is not None
+
+    if not is_member:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, _NO_MATCH)
     return group
 
 

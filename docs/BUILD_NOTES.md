@@ -91,3 +91,50 @@ The ballot (sorted by votes, "Currently leading" badge, Vote / Remove my vote, "
 Problems the browser run surfaced and I fixed: cached "no current book" data hiding a book another member had just started (removed `staleTime`), and a cramped "Reveal anyway" overlay when the blurred placeholder was only one line tall.
 
 Not verified: the mobile layout was checked only for horizontal overflow, and only on an empty dashboard; no deployment was attempted (by request).
+
+## Round 2: rename, unique group names, settings/recovery, dynamic member layouts
+
+A follow-up round on the codebase above, not a rebuild. Five changes.
+
+### 1. Rename to "Around the Pages"
+
+Literal-string replacement of "Book Club Dashboard" in the four places it appeared as the app's title: `frontend/index.html` (`<title>`), the Join page's `<h1>`, `backend/app/main.py`'s FastAPI `title=`, and the README's heading. The nav header shows the *group's* name, not the app's, so it needed no change. Confirmed with a repo-wide grep afterwards that nothing was missed.
+
+### 2. Unique group names
+
+**Files:** `backend/app/models.py`, `backend/alembic/versions/0002_unique_group_names.py`, `backend/app/routers/groups.py`
+
+Added a case-insensitive unique index on `groups.name` (`lower(name)`, not a plain `UNIQUE(name)`, so "Page Turners" and "page turners" still collide). `create_group` checks first and returns a friendly `409` ("This group name is already taken, please choose another"); the index is the race-proof backstop, with the resulting `IntegrityError` translated to the same message.
+
+The migration is the part worth reading closely (`0002_unique_group_names.py`): before creating the index it queries for any existing groups that already share a name case-insensitively, and if it finds any, **raises with the exact conflicting rows listed and makes no changes** rather than trying to auto-resolve them (rename, merge, delete — all of those are decisions a person should make, not a migration). I verified this by hand: inserted two groups named "Page Turners" / "page turners" directly into a scratch database, confirmed `alembic upgrade head` refused with both ids listed and left the rows untouched, renamed one, re-ran, confirmed it succeeded, then confirmed a downgrade/upgrade round-trip and that the index actually rejects a case-insensitive duplicate insert.
+
+This also broke one existing test that had created five groups all named `"x"` to check invite-code randomness — fixed by giving them distinct names, and added dedicated tests for the new uniqueness behaviour.
+
+### 3. Settings page
+
+**Files:** `frontend/src/pages/Settings.tsx`, `components/Layout.tsx`, `App.tsx`
+
+A read-only page at `/settings`: group name, invite code with a copy button (same pattern as the header's existing copy control), and the member roster via the existing `GET /groups/{id}/members` route (no new backend work needed here). It sits inside the same `RequireSession` + `Layout` guarded route tree as every other page, so "visible only to logged-in members" falls out of infrastructure that already existed rather than a new check.
+
+### 4. "Forgot your invite code?" recovery
+
+**Files:** `backend/app/routers/groups.py` (`GET /groups/lookup`), `frontend/src/pages/Join.tsx`, `api/hooks.ts` (`useGroupLookup`)
+
+New route: given `group_name` and `member_name`, it finds the group by exact case-insensitive name match (only safe now that names are unique — before this change the same lookup could have matched more than one group), confirms a `GroupMember` with that name exists in it, and returns the group (so the frontend gets `invite_code` back). Both failure modes — no such group, or that name isn't a member of it — return the identical `"No matching member found..."` message. I mutation-tested that on purpose (split the two cases into different messages and confirmed the test that checks they're identical fails), because the whole point of the generic message is that a wrong guess can't be used to fingerprint which club names exist.
+
+On the frontend, the join screen gained a third mode alongside "join" and "create": "recover". Finding the code hands off straight back into the join form with the invite code and name pre-filled, rather than making someone copy it and start over.
+
+### 5. Dynamic member layouts
+
+**Files:** `frontend/src/pages/Dashboard.tsx`, `pages/History.tsx`, `styles.ts`, `README.md`
+
+Before changing anything here I checked what the code actually did, rather than trust the premise that it was hardcoded to four columns — a repo-wide grep for `grid-cols-4`/`.length === 4`/etc. found nothing, and both pages' member layouts were already CSS `grid` (Dashboard: `auto-fit` progress-bar cards; History: a `sm:grid-cols-2` list of rating cards) which don't literally break at other member counts. I verified this empirically rather than take that at face value: a script drove the real app through Postgres and a real browser with a 2-member and a 7-member club, at 1280px and 375px, asserting `document.documentElement.scrollWidth` never exceeded the viewport and that the right number of cards rendered. Zero overflow in all eight combinations; screenshots confirmed both look reasonable (Dashboard wraps 7 members into two rows; History's fixed 2-column list stayed readable but didn't use extra width).
+
+Two things the same verification pass *did* turn up as genuinely worth fixing, both applied:
+
+- **History's member-opinion grid** was a fixed `sm:grid-cols-2` rather than adaptive like Dashboard's. Switched it to the same `auto-fit` pattern (`minmax(13rem,1fr)`), so it uses available width the same way and the two pages behave consistently.
+- **Avatar/progress-bar colours** (`styles.ts`) cycled through only 6 entries (`colorFor(userId) = memberColors[userId % 6]`), which the 7-member screenshot showed as a real, visible problem: member #1 and #7 got identical colours. Expanded the palette to 12 Tailwind hues (still finite and still cycles past 12, but that's now rare for any realistic club, and every avatar and bar is also labelled with a name, so a repeat is never ambiguous — documented inline).
+
+Also removed the two literal "four" references outside code (README's opening line, a stray Dashboard code comment) and generalized the wording.
+
+**Verification for this round:** `pytest` 54 passed (up from 49); `alembic check` clean; a from-scratch duplicate-name migration test (above); `tsc` / `vite build` / `oxlint` clean; the full original 23-step two-user browser regression suite from round 1 re-run and still passing unchanged; a new scripted browser pass covering rename, duplicate-group-name rejection, Settings (content + copy button + route guard when signed out), and both forgot-code paths (recovers and pre-fills the code; generic error on no match) — all passed, screenshots reviewed by hand. The dynamic-layout verification (2 vs. 7 members, 2 viewports, overflow + card-count assertions + screenshots) is described above. None of the verification scripts are part of the repository.

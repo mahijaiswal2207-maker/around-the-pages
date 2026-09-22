@@ -22,6 +22,11 @@ export interface JoinResponse {
   rejoined: boolean
 }
 
+export interface Member {
+  user: User
+  joined_at: string
+}
+
 export interface Book {
   id: number
   title: string

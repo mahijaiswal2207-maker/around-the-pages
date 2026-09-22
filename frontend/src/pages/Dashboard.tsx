@@ -51,8 +51,10 @@ export default function Dashboard() {
           {progress.isPending && <Spinner label="Loading progress…" />}
           {progress.isError && <ErrorNote error={progress.error} />}
           {progress.data && (
-            // auto-fit lets the row hold any number of members (a club of 4 sits
-            // side by side on a wide screen and wraps on a phone).
+            // auto-fit: however many members the group has, they sit side by side
+            // while there's room and wrap onto new rows once there isn't (a couple
+            // of members fill one row on a wide screen; a larger club wraps to
+            // several; a phone gets one column). No column count is hardcoded.
             <div className="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-4">
               {progress.data.map((p) => (
                 <MemberCard
