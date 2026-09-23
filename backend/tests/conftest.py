@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.database import Base, get_db
 from app.main import app
 
@@ -90,6 +90,18 @@ class Club:
         )
         assert r.status_code == 200, r.text
 
+    def highlight(self, name: str, pick_id: int, cloud_name: str, **fields) -> dict:
+        """A highlight with a well-formed, matching-cloud image_url (see
+        cloudinary_settings below - creating one for real requires Cloudinary to
+        look "configured" for the request)."""
+        payload = {
+            "image_url": f"https://res.cloudinary.com/{cloud_name}/image/upload/v1/book-club-highlights/test.jpg",
+            **fields,
+        }
+        r = self.client.post(f"/picks/{pick_id}/highlights", json=payload, headers=self.h(name))
+        assert r.status_code == 201, r.text
+        return r.json()
+
 
 @pytest.fixture
 def club(client) -> Club:
@@ -98,3 +110,35 @@ def club(client) -> Club:
     c.join("Ann")
     c.join("Ben")
     return c
+
+
+def _override_settings(**overrides):
+    """Shared machinery for the two fixtures below: force a specific Settings
+    instance for the duration of one test, regardless of what's actually in
+    backend/.env (a developer's real .env may well have real Cloudinary
+    credentials in it - tests should never depend on that either way)."""
+    test_settings = Settings(**overrides)
+    app.dependency_overrides[get_settings] = lambda: test_settings
+    yield test_settings
+    # `client` fixture still runs first/tears down last around this, hence
+    # `.pop(..., None)` rather than `del` - the override may already be gone.
+    app.dependency_overrides.pop(get_settings, None)
+
+
+@pytest.fixture
+def cloudinary_settings(client):
+    """Makes Cloudinary look configured, so routes that need it (creating a
+    highlight, getting an upload signature) can be exercised without a real
+    account and without depending on whatever's actually in backend/.env."""
+    yield from _override_settings(
+        cloudinary_cloud_name="test-cloud", cloudinary_api_key="test-key", cloudinary_api_secret="test-secret"
+    )
+
+
+@pytest.fixture
+def cloudinary_unconfigured(client):
+    """The opposite of cloudinary_settings: forces the "not set up yet" state,
+    for tests of that fallback - needed because a real .env (like a developer's
+    own, with a real Cloudinary account wired up for manual testing) would
+    otherwise make those tests fail for an environment-specific reason."""
+    yield from _override_settings(cloudinary_cloud_name="", cloudinary_api_key="", cloudinary_api_secret="")

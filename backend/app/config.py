@@ -22,6 +22,18 @@ class Settings(BaseSettings):
     # everything else, instead of needing a separate shell export.
     test_database_url: str = "postgresql+psycopg://localhost:5432/book_club_test"
 
+    # Highlight photo uploads go straight from the browser to Cloudinary (see
+    # app/routers/uploads.py); this backend only ever signs the upload request.
+    # Left blank by default - /uploads/signature returns a clear 503 rather than a
+    # confusing failure until a real Cloudinary account's values are set here.
+    cloudinary_cloud_name: str = ""
+    cloudinary_api_key: str = ""
+    cloudinary_api_secret: str = ""
+
+    @property
+    def cloudinary_configured(self) -> bool:
+        return bool(self.cloudinary_cloud_name and self.cloudinary_api_key and self.cloudinary_api_secret)
+
     @field_validator("database_url", "test_database_url")
     @classmethod
     def use_psycopg_driver(cls, url: str) -> str:

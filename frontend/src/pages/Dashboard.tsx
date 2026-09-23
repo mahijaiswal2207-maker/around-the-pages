@@ -4,6 +4,7 @@ import { useCurrentPick, useFinishPick, usePickProgress, useUpdateProgress } fro
 import type { BookPick, MemberProgress } from '../api/types'
 import { Avatar } from '../components/Avatar'
 import { BookCover } from '../components/BookCover'
+import { HighlightsSection } from '../components/HighlightsSection'
 import { ProgressBar } from '../components/ProgressBar'
 import { StarInput } from '../components/StarRating'
 import { EmptyState, ErrorNote, PageHeading, Spinner } from '../components/ui'
@@ -72,6 +73,8 @@ export default function Dashboard() {
         </section>
 
         {mine && <UpdateForm pick={pick} mine={mine} />}
+
+        <HighlightsSection pickId={pick.id} canAdd />
       </div>
     </>
   )

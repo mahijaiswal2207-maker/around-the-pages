@@ -4,6 +4,7 @@ import { usePastPicks, usePickProgress } from '../api/hooks'
 import type { BookPick, MemberProgress } from '../api/types'
 import { Avatar } from '../components/Avatar'
 import { BookCover } from '../components/BookCover'
+import { HighlightsSection } from '../components/HighlightsSection'
 import { Stars } from '../components/StarRating'
 import { EmptyState, ErrorNote, PageHeading, Spinner } from '../components/ui'
 import { formatDate } from '../format'
@@ -93,6 +94,12 @@ function PastPickCard({ pick }: { pick: BookPick }) {
             ))}
           </ul>
         )}
+      </div>
+
+      <div className="mt-5">
+        {/* Read-only here: past picks only show what was already shared, no "Add
+            highlight" affordance - that only makes sense while a book is current. */}
+        <HighlightsSection pickId={pick.id} canAdd={false} />
       </div>
     </article>
   )

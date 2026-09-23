@@ -1,6 +1,6 @@
 # Around the Pages
 
-A small web app for a book club, of any size: see what everyone is reading and how far along they are, discuss the book without spoiling it for slower readers, look back at past books and everyone's ratings, and vote on what to read next.
+A small web app for a book club, of any size: see what everyone is reading and how far along they are, discuss the book without spoiling it for slower readers, share photos of quotes and passages worth remembering, look back at past books and everyone's ratings, and vote on what to read next.
 
 - **Backend:** FastAPI, SQLAlchemy 2, Alembic, Postgres (`backend/`)
 - **Frontend:** React 19, Vite, TypeScript, Tailwind CSS 4, TanStack Query (`frontend/`)
@@ -18,8 +18,8 @@ backend/
     models.py          SQLAlchemy models (the database shape)
     deps.py            Shared dependencies: "who is calling", "are they in this group"
     schemas/           Pydantic models (the API shape), one file per area
-    routers/           One router per area: groups, books, picks, progress, comments, nominations
-    services/          Open Library client
+    routers/           One router per area: groups, books, picks, progress, comments, nominations, highlights, uploads
+    services/          Open Library client, Cloudinary upload signing
   alembic/             Migrations (env.py reads the app's settings)
   tests/               pytest suite (runs against a real Postgres)
 frontend/
@@ -46,6 +46,7 @@ frontend/
 | `DATABASE_URL` | yes | `postgresql+psycopg://localhost:5432/book_club` | Postgres connection string. `postgres://` and `postgresql://` URLs (what hosts usually give you) are accepted and rewritten to the psycopg v3 driver automatically. |
 | `CORS_ORIGINS` | yes in production | `http://localhost:5173` | Comma-separated list of frontend origins allowed to call the API. |
 | `OPEN_LIBRARY_USER_AGENT` | recommended | generic string | Open Library asks clients to identify themselves. Put a contact address in. |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | for photo highlights | blank | From a (free) [Cloudinary](https://cloudinary.com/console) account. Highlight photo uploads (Dashboard/History) go straight from the browser to Cloudinary; left blank, `POST /uploads/signature` returns a clear 503 instead of the feature silently failing. Nothing else in the app needs these. |
 | `TEST_DATABASE_URL` | for tests only | `postgresql+psycopg://localhost:5432/book_club_test` | A **throwaway** database. The tests drop and recreate its tables. |
 
 **Frontend** (`frontend/.env`, copy from `frontend/.env.example`):
@@ -125,6 +126,8 @@ Interactive documentation is served at `/docs` when the backend is running. All 
 | Progress | `GET /picks/{id}/progress`, `PUT /picks/{id}/progress` |
 | Comments | `POST /picks/{id}/comments`, `GET /picks/{id}/comments`, `GET /comments/{id}` (reveal) |
 | Nominations | `POST /groups/{group_id}/nominations`, `GET /groups/{group_id}/nominations`, `PUT` / `DELETE /nominations/{id}/vote`, `POST /nominations/{id}/promote` |
+| Highlights | `POST /picks/{id}/highlights`, `GET /picks/{id}/highlights`, `DELETE /highlights/{id}` (own only) |
+| Uploads | `POST /uploads/signature` (signs a direct-to-Cloudinary upload; see below) |
 | Meta | `GET /health` |
 
 ## Design decisions worth knowing
@@ -157,6 +160,15 @@ Migration `0002` adds that index. If it's ever run against a database that alrea
 
 `/books/search` and `/books/trending` (the Vote page's default "Popular right now" list) both go through the same private `_fetch()` in `backend/app/services/open_library.py` - same timeout, same User-Agent, same translation of any failure into one `OpenLibraryError` - and the same `_open_library_call()` in the router that turns that into a `502` with a consistent message. Neither route has its own copy of that logic. On the frontend, both render through the same `CandidateRow` list; `Vote.tsx` just picks which query's result to show (`isSearching ? search : trending`) and the rest of the section - loading, error, empty, list - doesn't know or care which one it's looking at. Full write-up in `docs/BUILD_NOTES.md`.
 
+### Highlights: signed direct-to-Cloudinary uploads
+
+Photos never pass through this backend. The flow is: `POST /uploads/signature` signs an upload request (params + a HMAC-SHA1 hash of them, using `CLOUDINARY_API_SECRET`, which never leaves the server) → the browser uploads the file straight to Cloudinary with that signature → Cloudinary hands back a URL, which the browser then sends to `POST /picks/{id}/highlights` to save. `backend/app/services/cloudinary.py` has the signing implementation and the reasoning for each param signed; it was checked against the real `cloudinary` Python SDK's output (installed temporarily, not a dependency) and, once real credentials were available, against a real Cloudinary account end to end (upload, verify, delete) - see `docs/BUILD_NOTES.md`.
+
+Two things worth knowing:
+
+- `POST /picks/{id}/highlights` checks that `image_url` actually starts with `https://res.cloudinary.com/{our cloud name}/` before saving it. This isn't a hard security boundary (the column is still just a string), but it keeps the route from becoming "paste any external image URL into someone's highlights feed" - the whole point of signing uploads is that they went through *our* Cloudinary account.
+- Like every other write in this app, the uploader is always the caller (`X-User-Id`), never a client-supplied field - `HighlightCreate` has no `user_id` at all.
+
 ### Additions beyond the original spec
 
 - `POST /nominations/{id}/promote`: turns a nominated book into the current pick and removes it from the ballot, atomically. Without it, voting has no outcome.
@@ -164,7 +176,7 @@ Migration `0002` adds that index. If it's ever run against a database that alrea
 - A **Settings** page (member-only, reachable from the nav): the group's name, its invite code with a copy button, and the member roster.
 - `GET /books/trending`, so the Vote page's nominate section is never empty before anyone searches (above).
 - `Comment.author_page_at_post` (above), and a nullable `Book.total_pages`: Open Library often has no page count, so nominating never requires one - the nominate UI offers an optional field for it, and a member's progress shows "Page N · Total pages unknown" instead of a bar for a book without one.
-- The database itself enforces "one current pick per group" (a partial unique index), "one vote per user per nomination" (composite key), "a book can be on the ballot once", and "group names are unique" (all above).
+- The database itself enforces "one current pick per group" (a partial unique index), "one vote per user per nomination" (composite key), "a book can be on the ballot once", "group names are unique", and "a highlight's page number, if given, is positive" (all above).
 
 ## Visual design: "cozy vintage library"
 
@@ -212,3 +224,4 @@ The project is laid out so hosting is a configuration exercise, and no host-spec
 - **Open Library is slow and occasionally times out** (~3 s typical, and I saw a timeout while building this). The search route returns a clean `502` and the UI offers "Try again". Searching runs on submit rather than as you type for the same reason.
 - Nominations can't be withdrawn once made (only promoted), and there's no way to edit or delete a comment.
 - History loads each past book's ratings with its own request. That's fine for a club; a single "picks with progress" endpoint would be the fix if it ever grew large.
+- Deleting a highlight only removes its database row; the underlying Cloudinary asset is left in place (an orphaned image costs nothing and exposes nothing further once nothing references it). Actually removing it would need a second signed call to Cloudinary's *admin* API - a different auth scheme (HTTP Basic, not the upload API's param-signing) - which felt like more moving parts than a club photo gallery needs right now.

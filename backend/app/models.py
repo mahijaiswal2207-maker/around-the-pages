@@ -202,3 +202,32 @@ class Vote(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
+
+
+class Highlight(Base):
+    """A photo a member uploaded of a quote/passage, tied to one pick.
+
+    image_url points at Cloudinary (the file itself never passes through this
+    backend - see app/routers/uploads.py for the signed direct-upload flow).
+    """
+
+    __tablename__ = "highlights"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # No index=True here: the composite index below already covers plain
+    # "WHERE pick_id = ?" lookups as a leftmost prefix, so a separate
+    # single-column index would just be dead weight (same reasoning as
+    # Comment, just below).
+    pick_id: Mapped[int] = mapped_column(ForeignKey("book_picks.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    image_url: Mapped[str] = mapped_column(String(1000))
+    caption: Mapped[str | None] = mapped_column(String(2000))
+    page_number: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    user: Mapped[User] = relationship()
+
+    __table_args__ = (
+        CheckConstraint("page_number IS NULL OR page_number > 0", name="ck_highlights_page_positive"),
+        Index("ix_highlights_pick_id_created_at", "pick_id", "created_at"),
+    )

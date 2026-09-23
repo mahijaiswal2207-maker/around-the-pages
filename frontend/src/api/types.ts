@@ -92,3 +92,22 @@ export interface Nomination {
   vote_count: number
   has_voted: boolean
 }
+
+export interface Highlight {
+  id: number
+  pick_id: number
+  user: User
+  image_url: string
+  caption: string | null
+  page_number: number | null
+  created_at: string
+}
+
+/** Everything needed to upload one file straight to Cloudinary - see api/cloudinary.ts. */
+export interface UploadSignature {
+  signature: string
+  timestamp: number
+  api_key: string
+  cloud_name: string
+  folder: string
+}

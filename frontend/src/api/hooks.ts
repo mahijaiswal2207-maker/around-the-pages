@@ -1,16 +1,19 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { uploadToCloudinary } from './cloudinary'
 import { api } from './client'
 import type {
   Book,
   BookCandidate,
   Comment,
   Group,
+  Highlight,
   Member,
   MemberProgress,
   Nomination,
   BookPick,
   PickStatus,
   ProgressUpdate,
+  UploadSignature,
 } from './types'
 
 // ---------------------------------------------------------------------------
@@ -198,5 +201,50 @@ export function usePromoteNomination() {
       qc.invalidateQueries({ queryKey: ['picks'] })
       qc.invalidateQueries({ queryKey: ['nominations'] })
     },
+  })
+}
+
+/** A pick's highlights gallery, most recent first (the backend already sorts them). */
+export function useHighlights(pickId: number) {
+  return useQuery({
+    queryKey: ['highlights', pickId],
+    queryFn: () => api<Highlight[]>(`/picks/${pickId}/highlights`),
+  })
+}
+
+interface AddHighlightInput {
+  file: File
+  caption: string
+  pageNumber: number | null
+}
+
+/**
+ * The full "post a highlight" flow, as one mutation with one pending/error state
+ * (the same shape as every other mutation here), even though it's three requests
+ * under the hood: get a signature from our backend, upload the file straight to
+ * Cloudinary with it, then save the resulting URL as a Highlight. Mirrors
+ * useNominate's two-step "create book, then create nomination" for the same
+ * reason - the UI just calls .mutate() and doesn't need to know it's multi-step.
+ */
+export function useAddHighlight(pickId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ file, caption, pageNumber }: AddHighlightInput) => {
+      const signature = await api<UploadSignature>('/uploads/signature', { method: 'POST' })
+      const imageUrl = await uploadToCloudinary(file, signature)
+      return api<Highlight>(`/picks/${pickId}/highlights`, {
+        method: 'POST',
+        body: { image_url: imageUrl, caption: caption.trim() || null, page_number: pageNumber },
+      })
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['highlights', pickId] }),
+  })
+}
+
+export function useDeleteHighlight(pickId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (highlightId: number) => api<null>(`/highlights/${highlightId}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['highlights', pickId] }),
   })
 }

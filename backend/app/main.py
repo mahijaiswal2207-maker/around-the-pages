@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.routers import books, comments, groups, nominations, picks, progress
+from app.routers import books, comments, groups, highlights, nominations, picks, progress, uploads
 
 app = FastAPI(title="Around the Pages API", version="0.1.0")
 
@@ -31,6 +31,9 @@ app.include_router(comments.pick_router)
 app.include_router(comments.router)
 app.include_router(nominations.group_router)
 app.include_router(nominations.router)
+app.include_router(highlights.pick_router)
+app.include_router(highlights.router)
+app.include_router(uploads.router)
 
 
 @app.get("/health", tags=["meta"])
