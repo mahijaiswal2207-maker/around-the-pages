@@ -8,7 +8,19 @@ interface Props {
 /** "Page X of Y" bar. With no known page count there's nothing to fill, so show text only. */
 export function ProgressBar({ page, total, barClass, label }: Props) {
   if (total === null) {
-    return <p className="text-sm text-ink-600">Page {page}</p>
+    // No known page count (it's optional at nomination time - see Vote.tsx) means
+    // there's no fraction to compute, so this deliberately never renders a bar at
+    // 0% or any other guessed width - that would read as real progress it isn't.
+    // Two lines rather than one, so this card's content roughly matches the height
+    // of a sibling's bar+label pair (a card without a total sits in the same
+    // grid row as cards with one, and a lopsided one-liner left a visible gap
+    // underneath it once the grid stretched the card to match its neighbours).
+    return (
+      <div>
+        <p className="text-sm text-ink-600">Page {page}</p>
+        <p className="mt-1.5 text-xs italic text-ink-500">Total pages unknown</p>
+      </div>
+    )
   }
   const percent = total > 0 ? Math.min(100, Math.round((page / total) * 100)) : 0
   return (

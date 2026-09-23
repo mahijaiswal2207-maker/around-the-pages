@@ -28,6 +28,20 @@ def test_nominate_and_list(club):
     assert len(_ballot(club, "Ben")) == 1
 
 
+def test_nominate_a_book_with_no_page_count(club):
+    # Page count is optional at nomination time (Open Library often doesn't have
+    # one, and the frontend no longer requires filling it in by hand): the whole
+    # create-book -> nominate path has to work end to end with total_pages
+    # omitted, not just accept it at the schema level in isolation.
+    book = club.book("Ann", "Piranesi", pages=None)
+    assert book["total_pages"] is None
+
+    r = _nominate(club, "Ann", book["id"])
+    assert r.status_code == 201
+    assert r.json()["book"]["total_pages"] is None
+    assert _ballot(club, "Ben")[0]["book"]["total_pages"] is None
+
+
 def test_same_book_cannot_be_nominated_twice(club):
     book = club.book("Ann")
     assert _nominate(club, "Ann", book["id"]).status_code == 201

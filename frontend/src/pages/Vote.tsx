@@ -235,14 +235,20 @@ function CandidateRow({
   alreadyNominated: boolean
 }) {
   const nominate = useNominate(groupId)
-  // Open Library often has no page count. Progress bars need one, so ask for it here.
+  // Open Library often has no page count, and that's fine: it's optional, not a
+  // precondition for nominating. The field just gives whoever's nominating a
+  // chance to fill it in if they happen to know it (ProgressBar.tsx has the
+  // fallback for whenever it's left blank).
   const [pages, setPages] = useState('')
   const needsPages = candidate.total_pages === null
-  const pagesNumber = Number(pages)
-  const pagesValid = !needsPages || (Number.isInteger(pagesNumber) && pagesNumber > 0)
 
   function onNominate() {
-    nominate.mutate({ ...candidate, total_pages: needsPages ? pagesNumber : candidate.total_pages })
+    // A blank or invalid entry becomes null, never 0 or NaN - `Number('')` is 0,
+    // which the backend rejects (total_pages must be > 0), and this field is no
+    // longer required, so there's no "invalid" state to block on here either.
+    const typed = Number(pages)
+    const pagesToSend = pages.trim() !== '' && Number.isInteger(typed) && typed > 0 ? typed : null
+    nominate.mutate({ ...candidate, total_pages: needsPages ? pagesToSend : candidate.total_pages })
   }
 
   return (
@@ -258,7 +264,7 @@ function CandidateRow({
           {needsPages && !alreadyNominated && (
             <div>
               <label htmlFor={`pages-${candidate.open_library_id}`} className="sr-only">
-                Page count for {candidate.title}
+                Page count for {candidate.title} (optional)
               </label>
               <input
                 id={`pages-${candidate.open_library_id}`}
@@ -267,16 +273,16 @@ function CandidateRow({
                 inputMode="numeric"
                 value={pages}
                 onChange={(e) => setPages(e.target.value)}
-                placeholder="Pages?"
-                title="Open Library doesn’t know how long this book is. Enter its page count."
-                className={`${inputClass} !w-24`}
+                placeholder="Pages (optional)"
+                title="Open Library doesn’t know how long this book is. You can enter its page count, or leave this blank and nominate anyway."
+                className={`${inputClass} !w-32`}
               />
             </div>
           )}
           <button
             type="button"
             onClick={onNominate}
-            disabled={alreadyNominated || nominate.isPending || nominate.isSuccess || !pagesValid}
+            disabled={alreadyNominated || nominate.isPending || nominate.isSuccess}
             className={btnPrimary}
           >
             {alreadyNominated || nominate.isSuccess ? 'On the ballot ✓' : nominate.isPending ? 'Nominating…' : 'Nominate'}

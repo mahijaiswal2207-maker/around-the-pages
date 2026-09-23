@@ -163,7 +163,7 @@ Migration `0002` adds that index. If it's ever run against a database that alrea
 - A **Start a new club** option on the join screen, plus **Start reading** (Vote page) and **Mark as finished** (Dashboard) buttons. Without them, the only way to get a club started or to move a book into History would be calling the API by hand.
 - A **Settings** page (member-only, reachable from the nav): the group's name, its invite code with a copy button, and the member roster.
 - `GET /books/trending`, so the Vote page's nominate section is never empty before anyone searches (above).
-- `Comment.author_page_at_post` (above), and a nullable `Book.total_pages` (Open Library often has no page count, so the nominate UI asks for one).
+- `Comment.author_page_at_post` (above), and a nullable `Book.total_pages`: Open Library often has no page count, so nominating never requires one - the nominate UI offers an optional field for it, and a member's progress shows "Page N · Total pages unknown" instead of a bar for a book without one.
 - The database itself enforces "one current pick per group" (a partial unique index), "one vote per user per nomination" (composite key), "a book can be on the ballot once", and "group names are unique" (all above).
 
 ## Visual design: "cozy vintage library"
