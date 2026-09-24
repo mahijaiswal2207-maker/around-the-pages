@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.deps import DB, get_current_user
 from app.models import Book
-from app.schemas.book import BookCandidate, BookCreate, BookOut
+from app.schemas.book import BookCandidate, BookCreate, BookOut, BookUpdate
 from app.services import open_library
 
 router = APIRouter(prefix="/books", tags=["books"], dependencies=[Depends(get_current_user)])
@@ -105,4 +105,24 @@ def get_book(book_id: int, db: DB) -> Book:
     book = db.get(Book, book_id)
     if book is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Book not found")
+    return book
+
+
+@router.patch("/{book_id}", response_model=BookOut)
+def update_book(book_id: int, body: BookUpdate, db: DB) -> Book:
+    """Fill in a page count a nomination was made without.
+
+    Only works while total_pages is still unset - like _reuse() above, this never
+    overwrites a value that's already there, since a book is shared: several picks
+    (past, current, or nominated) could be pointing at this same row, and letting
+    any member silently change an established page count out from under them would
+    be a bigger, riskier edit than "fill in the blank" is meant to allow.
+    """
+    book = db.get(Book, book_id)
+    if book is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Book not found")
+    if book.total_pages is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This book's page count is already set")
+    book.total_pages = body.total_pages
+    db.commit()
     return book

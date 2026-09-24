@@ -27,6 +27,17 @@ class BookCreate(BaseModel):
         return v
 
 
+class BookUpdate(BaseModel):
+    """Fill in a page count after the fact (e.g. a nomination made without one).
+
+    Deliberately just total_pages, not a general-purpose edit: title/author/cover
+    are shared catalogue data other picks may already be showing, so letting any
+    member rewrite them here would be a bigger change than this route is for.
+    """
+
+    total_pages: int = Field(gt=0)
+
+
 class BookOut(ORMModel):
     id: int
     title: str

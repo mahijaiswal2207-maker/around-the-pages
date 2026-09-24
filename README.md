@@ -121,11 +121,11 @@ Interactive documentation is served at `/docs` when the backend is running. All 
 | Area | Routes |
 | --- | --- |
 | Groups | `POST /groups` (*public*), `GET /groups/lookup?group_name=&member_name=` (*public*, "forgot invite code"), `GET /groups/{invite_code}` (*public*), `POST /groups/{invite_code}/join` (*public*), `GET /groups/{group_id}/members` |
-| Books | `GET /books/search?q=`, `GET /books/trending?limit=` (Open Library's "trending today", for the Vote page's default view), `POST /books`, `GET /books/{id}` |
-| Picks | `POST /groups/{group_id}/picks`, `GET /groups/{group_id}/picks?status=`, `GET /picks/{id}`, `PATCH /picks/{id}` |
-| Progress | `GET /picks/{id}/progress`, `PUT /picks/{id}/progress` |
-| Comments | `POST /picks/{id}/comments`, `GET /picks/{id}/comments`, `GET /comments/{id}` (reveal) |
-| Nominations | `POST /groups/{group_id}/nominations`, `GET /groups/{group_id}/nominations`, `PUT` / `DELETE /nominations/{id}/vote`, `POST /nominations/{id}/promote` |
+| Books | `GET /books/search?q=`, `GET /books/trending?limit=` (Open Library's "trending today", for the Vote page's default view), `POST /books`, `GET /books/{id}`, `PATCH /books/{id}` (fill in a missing page count; 409 if already set) |
+| Picks | `POST /groups/{group_id}/picks`, `GET /groups/{group_id}/picks?status=`, `GET /picks/{id}`, `PATCH /picks/{id}`, `DELETE /picks/{id}` (any member; cascades to its progress/comments/highlights) |
+| Progress | `GET /picks/{id}/progress`, `PUT /picks/{id}/progress`, `DELETE /picks/{id}/progress/me` (own only) |
+| Comments | `POST /picks/{id}/comments`, `GET /picks/{id}/comments`, `GET /comments/{id}` (reveal), `DELETE /comments/{id}` (own only) |
+| Nominations | `POST /groups/{group_id}/nominations`, `GET /groups/{group_id}/nominations`, `PUT` / `DELETE /nominations/{id}/vote`, `POST /nominations/{id}/promote`, `DELETE /nominations/{id}` (withdraw; any member) |
 | Highlights | `POST /picks/{id}/highlights`, `GET /picks/{id}/highlights`, `DELETE /highlights/{id}` (own only) |
 | Uploads | `POST /uploads/signature` (signs a direct-to-Cloudinary upload; see below) |
 | Meta | `GET /health` |
@@ -181,6 +181,19 @@ A pick moves itself from "current" to "past" - there's no group-wide "mark as fi
 
 `PATCH /picks/{id}` can still set a pick's status by hand (kept as a general-purpose edit, and used by the test suite as a fixture shortcut) - the frontend just never calls it for this anymore.
 
+### Editing and deleting: whose identity, and what goes with it
+
+Every "my own X" route (`DELETE /picks/{id}/progress/me`, `DELETE /comments/{id}`, `DELETE /highlights/{id}`) scopes itself to the caller's own row using `user.id` from `CurrentUser` - the `X-User-Id`-header-backed dependency in `backend/app/deps.py` - and nothing else. There is no `user_id` field in any of their request bodies for a client to spoof; ownership is always looked up server-side (`comment.user_id != user.id`, same pattern `DELETE /highlights/{id}` already used), never trusted from what was sent. Every one of these routes has a test asserting a *different, real, authenticated* member gets `403` trying the same call, not just a happy-path test - see `backend/tests/test_edit_and_delete.py`.
+
+Deleting a whole pick (`DELETE /picks/{id}`) and deleting a nomination (`DELETE /nominations/{id}`) are different: any member can call them, matching the app's existing no-ownership spirit (anyone can already promote a nomination or edit a pick's dates) - the frontend's confirmation dialog is the only thing standing between a click and the deletion, so it names the book and spells out what's being removed.
+
+Their cascades work two different ways, both already established elsewhere in this codebase before this round:
+
+- **`DELETE /picks/{id}`** is a single `db.delete(pick)`. `MemberProgress`, `Comment`, and `Highlight` all have `ondelete="CASCADE"` on their foreign key to `book_picks.id` - a **database-level** constraint, not an ORM relationship (`BookPick` declares no `relationship()` to any of them) - so Postgres removes all three tables' rows itself in the same transaction. Confirmed directly against `pg_constraint` on the running database, not just read off the model source, before relying on it.
+- **`DELETE /nominations/{id}`** is a single `db.delete(nomination)`. `Nomination.votes` has an **ORM-level** `cascade="all, delete-orphan"` (already relied on by `promote_nomination`, which deletes the winning nomination the same way), so SQLAlchemy issues the `Vote` deletes itself.
+
+Either way, a deleted pick or nomination's highlights leave their underlying Cloudinary images in place - the same accepted trade-off as `DELETE /highlights/{id}` (below), just reached from a different route.
+
 ### Additions beyond the original spec
 
 - `POST /nominations/{id}/promote`: turns a nominated book into a current pick and removes it from the ballot, atomically. Without it, voting has no outcome.
@@ -234,6 +247,6 @@ The project is laid out so hosting is a configuration exercise, and no host-spec
 
 - **No real authentication** (see above).
 - **Open Library is slow and occasionally times out** (~3 s typical, and I saw a timeout while building this). The search route returns a clean `502` and the UI offers "Try again". Searching runs on submit rather than as you type for the same reason.
-- Nominations can't be withdrawn once made (only promoted), and there's no way to edit or delete a comment.
+- There's still no way to *edit* a posted comment or an already-set page count, only delete/re-post (comments) or fill in a blank once (page count, and only while it's still null - see `PATCH /books/{id}`).
 - History loads each past book's ratings with its own request. That's fine for a club; a single "picks with progress" endpoint would be the fix if it ever grew large.
-- Deleting a highlight only removes its database row; the underlying Cloudinary asset is left in place (an orphaned image costs nothing and exposes nothing further once nothing references it). Actually removing it would need a second signed call to Cloudinary's *admin* API - a different auth scheme (HTTP Basic, not the upload API's param-signing) - which felt like more moving parts than a club photo gallery needs right now.
+- Deleting a highlight (on its own, or as part of deleting a whole pick) only removes its database row; the underlying Cloudinary asset is left in place (an orphaned image costs nothing and exposes nothing further once nothing references it). Actually removing it would need a second signed call to Cloudinary's *admin* API - a different auth scheme (HTTP Basic, not the upload API's param-signing) - which felt like more moving parts than a club photo gallery needs right now.

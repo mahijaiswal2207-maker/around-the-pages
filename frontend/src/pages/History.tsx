@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { usePastPicks, usePickProgress } from '../api/hooks'
+import { useDeletePick, usePastPicks, usePickProgress } from '../api/hooks'
 import type { BookPick, MemberProgress } from '../api/types'
 import { Avatar } from '../components/Avatar'
 import { BookCover } from '../components/BookCover'
@@ -52,20 +52,41 @@ export default function History() {
 function PastPickCard({ pick }: { pick: BookPick }) {
   const progress = usePickProgress(pick.id)
   const { book } = pick
+  const del = useDeletePick()
 
   const rated = progress.data?.filter((p) => p.rating !== null) ?? []
   const average = rated.length ? rated.reduce((sum, p) => sum + (p.rating ?? 0), 0) / rated.length : null
+
+  function onDelete() {
+    if (
+      window.confirm(
+        `This will permanently delete “${book.title}” and all progress, comments, and highlights from it. This can’t be undone.`,
+      )
+    ) {
+      del.mutate(pick.id)
+    }
+  }
 
   return (
     <article className={`${cardClass} ${cardLift}`}>
       <header className="flex gap-4">
         <BookCover book={book} className="w-24 shrink-0" />
-        <div className="min-w-0">
-          {/* Forest green again, the softer/settled variant of the Dashboard's
-              "Currently reading" tag: same status-tag language, past tense. */}
-          <span className="inline-block w-fit rounded-full border border-forest-200 bg-forest-50 px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-forest-700">
-            Finished
-          </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+            {/* Forest green again, the softer/settled variant of the Dashboard's
+                "Currently reading" tag: same status-tag language, past tense. */}
+            <span className="inline-block w-fit rounded-full border border-forest-200 bg-forest-50 px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-forest-700">
+              Finished
+            </span>
+            <button
+              type="button"
+              onClick={onDelete}
+              disabled={del.isPending}
+              className="text-xs font-medium text-ink-500 transition-colors duration-200 hover:text-red-700 disabled:opacity-50"
+            >
+              {del.isPending ? 'Deleting…' : 'Delete this pick'}
+            </button>
+          </div>
           <h2 className="mt-1.5 font-serif text-xl font-semibold leading-snug text-ink-900">{book.title}</h2>
           <p className="text-ink-600">by {book.author}</p>
           <p className="mt-2 text-sm text-ink-600">
@@ -77,6 +98,11 @@ function PastPickCard({ pick }: { pick: BookPick }) {
             <p className="mt-2 text-sm text-ink-600">
               Club average <span className="font-semibold text-ink-900">{average.toFixed(1)}</span> / 5
             </p>
+          )}
+          {del.isError && (
+            <div className="mt-2">
+              <ErrorNote error={del.error} />
+            </div>
           )}
         </div>
       </header>

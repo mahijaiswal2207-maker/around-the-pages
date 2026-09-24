@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { useCurrentPicks, usePickProgress, useUpdateProgress } from '../api/hooks'
+import { useCurrentPicks, useDeleteMyProgress, useDeletePick, usePickProgress, useUpdateProgress } from '../api/hooks'
 import type { BookPick, MemberProgress } from '../api/types'
 import { Avatar } from '../components/Avatar'
 import { BookCover } from '../components/BookCover'
@@ -83,6 +83,7 @@ function CurrentPickSection({ pick }: { pick: BookPick }) {
                 key={p.user.id}
                 progress={p}
                 total={pick.book.total_pages}
+                bookId={pick.book.id}
                 isMe={p.user.id === session.userId}
               />
             ))}
@@ -102,6 +103,17 @@ function CurrentBookCard({ pick, progress }: { pick: BookPick; progress: MemberP
   const days = daysSince(pick.started_at)
   const finishedCount = progress?.filter((p) => p.finished).length
   const totalMembers = progress?.length
+  const del = useDeletePick()
+
+  function onDelete() {
+    if (
+      window.confirm(
+        `This will permanently delete “${book.title}” and all progress, comments, and highlights from it. This can’t be undone.`,
+      )
+    ) {
+      del.mutate(pick.id)
+    }
+  }
 
   return (
     <div className={`${cardClass} flex flex-col gap-6 sm:flex-row`}>
@@ -138,20 +150,43 @@ function CurrentBookCard({ pick, progress }: { pick: BookPick; progress: MemberP
             </div>
           )}
         </dl>
-        <div className="mt-auto pt-5">
+        <div className="mt-auto flex flex-wrap items-center gap-x-5 gap-y-2 pt-5">
           <Link
             to={`/discussion/${pick.id}`}
             className="text-sm font-semibold text-burgundy-800 underline underline-offset-2 transition-colors duration-200 hover:text-burgundy-900"
           >
             Discuss this book →
           </Link>
+          <button
+            type="button"
+            onClick={onDelete}
+            disabled={del.isPending}
+            className="text-sm font-medium text-ink-500 transition-colors duration-200 hover:text-red-700 disabled:opacity-50"
+          >
+            {del.isPending ? 'Deleting…' : 'Delete this pick'}
+          </button>
         </div>
+        {del.isError && (
+          <div className="pt-2">
+            <ErrorNote error={del.error} />
+          </div>
+        )}
       </div>
     </div>
   )
 }
 
-function MemberCard({ progress, total, isMe }: { progress: MemberProgress; total: number | null; isMe: boolean }) {
+function MemberCard({
+  progress,
+  total,
+  bookId,
+  isMe,
+}: {
+  progress: MemberProgress
+  total: number | null
+  bookId: number
+  isMe: boolean
+}) {
   const { user, current_page, finished } = progress
   return (
     <article className={`${cardClass} ${cardLift} ${isMe ? 'ring-2 ring-burgundy-600/40' : ''}`}>
@@ -176,7 +211,7 @@ function MemberCard({ progress, total, isMe }: { progress: MemberProgress; total
           <span aria-hidden="true">✓</span> Finished
         </p>
       ) : (
-        <ProgressBar page={current_page} total={total} barClass={colorFor(user.id).bar} label={user.name} />
+        <ProgressBar page={current_page} total={total} bookId={bookId} barClass={colorFor(user.id).bar} label={user.name} />
       )}
     </article>
   )
@@ -194,6 +229,7 @@ function UpdateForm({ pick, mine }: { pick: BookPick; mine: MemberProgress }) {
   // uses to keep voting and promoting independent.
   const update = useUpdateProgress(pick.id)
   const finishToggle = useUpdateProgress(pick.id)
+  const del = useDeleteMyProgress(pick.id)
   const total = pick.book.total_pages
 
   // Form state is seeded once from the saved values. It's a string for the page so
@@ -221,6 +257,21 @@ function UpdateForm({ pick, mine }: { pick: BookPick; mine: MemberProgress }) {
     finishToggle.mutate({ finished: !mine.finished })
   }
 
+  function onDelete() {
+    if (!window.confirm('Delete your progress on this book? Your page, rating, and thoughts will be cleared.')) return
+    del.mutate(undefined, {
+      onSuccess: () => {
+        // The card itself (MemberCard, above) already reflects the reset the
+        // moment the progress query refetches - this just resyncs the form's own
+        // local state (seeded once from `mine` on mount, not live) to match, so
+        // the inputs don't keep showing values that no longer exist server-side.
+        setPage('0')
+        setRating(null)
+        setThoughts('')
+      },
+    })
+  }
+
   return (
     <section className={cardClass} aria-labelledby={`update-heading-${pick.id}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -229,13 +280,33 @@ function UpdateForm({ pick, mine }: { pick: BookPick; mine: MemberProgress }) {
         <h2 id={`update-heading-${pick.id}`} className="font-serif text-xl font-semibold">
           Update my progress
         </h2>
-        <button type="button" onClick={onFinishToggle} disabled={finishToggle.isPending} className={btnSecondary}>
-          {finishToggle.isPending ? 'Saving…' : mine.finished ? 'Undo "finished"' : 'I finished reading this ✓'}
-        </button>
+        <div className="flex flex-wrap items-center gap-4">
+          {/* Only worth offering once there's actually a saved row to delete -
+              mine.updated_at is only set once the caller has saved something
+              (see progress.py's _to_out: it's null for the LEFT JOIN default). */}
+          {mine.updated_at !== null && (
+            <button
+              type="button"
+              onClick={onDelete}
+              disabled={del.isPending}
+              className="text-sm font-medium text-ink-500 transition-colors duration-200 hover:text-red-700 disabled:opacity-50"
+            >
+              {del.isPending ? 'Deleting…' : 'Delete my progress'}
+            </button>
+          )}
+          <button type="button" onClick={onFinishToggle} disabled={finishToggle.isPending} className={btnSecondary}>
+            {finishToggle.isPending ? 'Saving…' : mine.finished ? 'Undo "finished"' : 'I finished reading this ✓'}
+          </button>
+        </div>
       </div>
       {finishToggle.isError && (
         <div className="mt-3">
           <ErrorNote error={finishToggle.error} />
+        </div>
+      )}
+      {del.isError && (
+        <div className="mt-3">
+          <ErrorNote error={del.error} />
         </div>
       )}
       {mine.finished && (

@@ -105,6 +105,31 @@ def update_pick(pick: MemberPick, body: PickUpdate, db: DB) -> BookPick:
     return pick
 
 
+@router.delete("/{pick_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_pick(pick: MemberPick, db: DB) -> None:
+    """Permanently delete a pick - nominated, current, or past - and everything
+    tied to it.
+
+    Any member may delete any pick, not just whoever started it: this app has no
+    real auth (see deps.py) and is already low-friction/no-ownership everywhere
+    else (e.g. anyone can promote a nomination or update a pick's dates), so this
+    matches that existing spirit rather than inventing a new "only the starter can
+    delete" rule. Because this is destructive and shared, the frontend is expected
+    to show a clear confirmation naming the book before ever calling this.
+
+    No manual cleanup of MemberProgress/Comment/Highlight rows is needed here: all
+    three tables' FKs to book_picks.id are ON DELETE CASCADE at the database level
+    (see the migration that created them), confirmed directly against Postgres's
+    own pg_constraint, not just assumed from the ORM models - so a plain delete of
+    the BookPick row is enough for Postgres to remove all of them itself, in one
+    transaction. Any Highlight rows deleted this way leave their underlying
+    Cloudinary images in place (see the same trade-off noted on DELETE
+    /highlights/{id}) - an accepted trade-off, not a bug.
+    """
+    db.delete(pick)
+    db.commit()
+
+
 def _check_dates(started_at: datetime | None, finished_at: datetime | None) -> None:
     if started_at and finished_at and finished_at < started_at:
         raise HTTPException(

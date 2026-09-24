@@ -1,6 +1,14 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useBookSearch, useNominate, useNominations, usePromoteNomination, useTrendingBooks, useVote } from '../api/hooks'
+import {
+  useBookSearch,
+  useDeleteNomination,
+  useNominate,
+  useNominations,
+  usePromoteNomination,
+  useTrendingBooks,
+  useVote,
+} from '../api/hooks'
 import type { BookCandidate, Nomination } from '../api/types'
 import { BookCover } from '../components/BookCover'
 import { EmptyState, ErrorNote, PageHeading, Spinner } from '../components/ui'
@@ -58,6 +66,7 @@ function NominationRow({
   // one doesn't grey out the buttons on the others.
   const vote = useVote(groupId)
   const promote = usePromoteNomination()
+  const withdraw = useDeleteNomination(groupId)
   const navigate = useNavigate()
 
   function onStart() {
@@ -67,6 +76,14 @@ function NominationRow({
     if (window.confirm(`Start reading “${n.book.title}”? It will leave the ballot.`)) {
       // Once started, the book is now current, so take them to where it lives.
       promote.mutate(n.id, { onSuccess: () => navigate('/') })
+    }
+  }
+
+  function onWithdraw() {
+    // Any member may withdraw any nomination - matches this app's low-friction
+    // model (same reasoning as "Start reading" above needing no ownership check).
+    if (window.confirm(`Remove “${n.book.title}” from the ballot? Its votes go with it. This can’t be undone.`)) {
+      withdraw.mutate(n.id)
     }
   }
 
@@ -104,11 +121,19 @@ function NominationRow({
           <button type="button" onClick={onStart} disabled={promote.isPending} className={btnSecondary}>
             {promote.isPending ? 'Starting…' : 'Start reading'}
           </button>
+          <button
+            type="button"
+            onClick={onWithdraw}
+            disabled={withdraw.isPending}
+            className="text-sm font-medium text-ink-500 transition-colors duration-200 hover:text-red-700 disabled:opacity-50"
+          >
+            {withdraw.isPending ? 'Removing…' : 'Withdraw'}
+          </button>
         </div>
       </div>
-      {(vote.isError || promote.isError) && (
+      {(vote.isError || promote.isError || withdraw.isError) && (
         <div className="basis-full">
-          <ErrorNote error={vote.error ?? promote.error} />
+          <ErrorNote error={vote.error ?? promote.error ?? withdraw.error} />
         </div>
       )}
     </li>

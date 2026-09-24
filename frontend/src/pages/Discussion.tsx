@@ -1,7 +1,15 @@
 import { useMutation } from '@tanstack/react-query'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
-import { revealComment, useComments, useCurrentPicks, usePick, usePickProgress, usePostComment } from '../api/hooks'
+import {
+  revealComment,
+  useComments,
+  useCurrentPicks,
+  useDeleteComment,
+  usePick,
+  usePickProgress,
+  usePostComment,
+} from '../api/hooks'
 import type { Comment } from '../api/types'
 import { Avatar } from '../components/Avatar'
 import { BookCover } from '../components/BookCover'
@@ -125,7 +133,11 @@ function DiscussionThread({ pickId }: { pickId: number }) {
           <EmptyState title="It’s quiet in here">Be the first to say something about the book.</EmptyState>
         )}
         {comments.data?.map((c) =>
-          c.is_gated ? <GatedComment key={c.id} comment={c} myPage={myPage} /> : <CommentCard key={c.id} comment={c} />,
+          c.is_gated ? (
+            <GatedComment key={c.id} comment={c} myPage={myPage} />
+          ) : (
+            <CommentCard key={c.id} comment={c} pickId={pick.id} />
+          ),
         )}
       </div>
 
@@ -134,7 +146,15 @@ function DiscussionThread({ pickId }: { pickId: number }) {
   )
 }
 
-function CommentShell({ comment, children }: { comment: Comment; children: ReactNode }) {
+function CommentShell({
+  comment,
+  headerExtra,
+  children,
+}: {
+  comment: Comment
+  headerExtra?: ReactNode
+  children: ReactNode
+}) {
   return (
     <article className={cardClass}>
       <header className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -148,16 +168,46 @@ function CommentShell({ comment, children }: { comment: Comment; children: React
             Spoiler · from page {comment.author_page_at_post}
           </span>
         )}
+        {headerExtra && <span className="ml-auto">{headerExtra}</span>}
       </header>
       {children}
     </article>
   )
 }
 
-function CommentCard({ comment }: { comment: Comment }) {
+function CommentCard({ comment, pickId }: { comment: Comment; pickId: number }) {
+  const session = useRequiredSession()
+  const del = useDeleteComment(pickId)
+  const isMine = comment.user.id === session.userId
+
+  function onDelete() {
+    if (window.confirm('Delete this comment? This can’t be undone.')) {
+      del.mutate(comment.id)
+    }
+  }
+
   return (
-    <CommentShell comment={comment}>
+    <CommentShell
+      comment={comment}
+      headerExtra={
+        isMine ? (
+          <button
+            type="button"
+            onClick={onDelete}
+            disabled={del.isPending}
+            className="text-xs font-medium text-ink-500 transition-colors duration-200 hover:text-red-700 disabled:opacity-50"
+          >
+            {del.isPending ? 'Deleting…' : 'Delete'}
+          </button>
+        ) : undefined
+      }
+    >
       <p className="whitespace-pre-wrap break-words">{comment.content}</p>
+      {del.isError && (
+        <div className="mt-2">
+          <ErrorNote error={del.error} />
+        </div>
+      )}
     </CommentShell>
   )
 }

@@ -102,3 +102,25 @@ def reveal_comment(comment_id: int, user: CurrentUser, db: DB) -> CommentOut:
     pick = db.get(BookPick, comment.pick_id)
     ensure_member(db, pick.group_id, user)
     return _to_out(comment, gated=False)
+
+
+@router.delete("/{comment_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_comment(comment_id: int, user: CurrentUser, db: DB) -> None:
+    """Delete a comment. Only the member who posted it may delete it - same
+    ownership pattern as DELETE /highlights/{id} in routers/highlights.py:
+    membership is checked before ownership, so a non-member gets the same 403 an
+    outsider poking at someone else's comment would, rather than a 404 that would
+    leak whether the id exists.
+    """
+    comment = db.get(Comment, comment_id)
+    if comment is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Comment not found")
+
+    pick = db.get(BookPick, comment.pick_id)
+    ensure_member(db, pick.group_id, user)
+
+    if comment.user_id != user.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You can only delete your own comments")
+
+    db.delete(comment)
+    db.commit()

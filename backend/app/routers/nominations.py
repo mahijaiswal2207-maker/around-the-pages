@@ -100,6 +100,20 @@ def remove_vote(nomination: MemberNomination, user: CurrentUser, db: DB) -> Nomi
     return _to_out(_load(db, nomination.id), user.id)
 
 
+@router.delete("/{nomination_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_nomination(nomination: MemberNomination, db: DB) -> None:
+    """Withdraw a nomination outright, not just your own vote - any member (not only
+    its original nominator) can pull it off the ballot, matching this app's existing
+    low-friction, no-ownership model (the same reasoning routers/picks.py's
+    delete_pick uses for deleting a whole pick). Its votes go with it via the
+    ORM-level cascade already declared on Nomination.votes in models.py - the same
+    cascade promote_nomination already relies on when a nomination wins and gets
+    removed the other way.
+    """
+    db.delete(nomination)
+    db.commit()
+
+
 @router.post("/{nomination_id}/promote", response_model=PickOut, status_code=status.HTTP_201_CREATED)
 def promote_nomination(nomination: MemberNomination, db: DB) -> BookPick:
     """Start reading a nominated book: add it to the group's current picks.

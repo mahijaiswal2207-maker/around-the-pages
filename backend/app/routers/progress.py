@@ -5,7 +5,7 @@ decides when a pick, as a whole, is done.
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, status
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -144,3 +144,28 @@ def upsert_my_progress(
 
     db.commit()
     return _to_out(user, progress)
+
+
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+def delete_my_progress(pick: MemberPick, user: CurrentUser, db: DB) -> None:
+    """Delete *the caller's own* progress row for this pick, resetting their card
+    back to "hasn't started yet". Scoped to user.id from CurrentUser (the X-User-Id
+    header), never a client-supplied id in the body - same rule as every other
+    "my own thing" write in this app - so this can only ever delete the caller's
+    own row, never anyone else's.
+
+    This does not touch any other member's progress, and it does not re-run (or
+    reverse) the current -> past completion check: that check only ever moves a
+    pick forward (see _complete_pick_if_everyone_finished above), and a pick that
+    has already gone "past" stays past even if a member who'd finished it deletes
+    their row afterwards - the same "finishing again doesn't reopen it" direction
+    the completion check already takes, just from the other end. For a still-
+    *current* pick, though, deleting a finished=true row does immediately drop that
+    member out of the "X of Y finished" count: GET .../progress LEFT JOINs from
+    group membership, so a member with no progress row simply reads as
+    finished=false, page 0, with no extra bookkeeping needed here.
+    """
+    db.execute(
+        delete(MemberProgress).where(MemberProgress.pick_id == pick.id, MemberProgress.user_id == user.id)
+    )
+    db.commit()

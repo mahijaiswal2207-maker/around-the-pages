@@ -126,6 +126,26 @@ export function useTrendingBooks() {
 // Mutations
 // ---------------------------------------------------------------------------
 
+/** Fill in a book's page count after the fact (e.g. it was nominated without one -
+ * see Vote.tsx's needsPages). Only works while total_pages is still null; the
+ * backend 409s otherwise (see books.py's update_book), which the "Add page count"
+ * form surfaces via its normal error state, same as any other mutation here. */
+export function useUpdateBook() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ bookId, totalPages }: { bookId: number; totalPages: number }) =>
+      api<Book>(`/books/${bookId}`, { method: 'PATCH', body: { total_pages: totalPages } }),
+    // The book is embedded in every pick/nomination response, not fetched on its
+    // own, so refetching those lists is what gets the new total_pages to every
+    // member's screen - same "invalidate the lists that embed it" approach
+    // useUpdateProgress's `finished` branch and usePromoteNomination already use.
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['picks'] })
+      qc.invalidateQueries({ queryKey: ['nominations'] })
+    },
+  })
+}
+
 export function useUpdateProgress(pickId: number) {
   const qc = useQueryClient()
   return useMutation({
@@ -146,6 +166,22 @@ export function useUpdateProgress(pickId: number) {
   })
 }
 
+/** Delete *my own* progress on this pick - resets my card back to "hasn't started
+ * yet" without touching anyone else's. Scoped server-side to the caller's own row
+ * (see progress.py's delete_my_progress); there's no id in the URL to get wrong. */
+export function useDeleteMyProgress(pickId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<null>(`/picks/${pickId}/progress/me`, { method: 'DELETE' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['progress', pickId] })
+      // Could have just deleted a finished=true row, which changes "X of Y
+      // finished" - same picks-list refetch useUpdateProgress does for that.
+      qc.invalidateQueries({ queryKey: ['picks'] })
+    },
+  })
+}
+
 export function usePostComment(pickId: number) {
   const qc = useQueryClient()
   return useMutation({
@@ -160,6 +196,18 @@ export function usePostComment(pickId: number) {
 /** Fetch one comment's real text, bypassing spoiler gating ("reveal anyway"). */
 export function revealComment(commentId: number) {
   return api<Comment>(`/comments/${commentId}`)
+}
+
+/** Delete a comment. The backend restricts this to the comment's own author (see
+ * comments.py's delete_comment) - the frontend only ever shows the option on the
+ * viewer's own comments in the first place (see Discussion.tsx), but the real
+ * enforcement is server-side either way. */
+export function useDeleteComment(pickId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (commentId: number) => api<null>(`/comments/${commentId}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['comments', pickId] }),
+  })
 }
 
 export function useVote(groupId: number) {
@@ -198,6 +246,31 @@ export function useGroupLookup() {
   return useMutation({
     mutationFn: (input: { group_name: string; member_name: string }) =>
       api<Group>('/groups/lookup', { query: input }),
+  })
+}
+
+/**
+ * Permanently delete a whole pick (nominated, current, or past) and everything
+ * tied to it - progress, comments, highlights. Any member may call this (see
+ * picks.py's delete_pick); the frontend's job is the confirmation step, not an
+ * ownership check the backend doesn't have either. Invalidates broadly since a
+ * pick can disappear from more than one list depending on its status.
+ */
+export function useDeletePick() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (pickId: number) => api<null>(`/picks/${pickId}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['picks'] }),
+  })
+}
+
+/** Withdraw a nomination from the ballot outright (not just your own vote). Any
+ * member may do this (see nominations.py's delete_nomination). */
+export function useDeleteNomination(groupId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (nominationId: number) => api<null>(`/nominations/${nominationId}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['nominations', groupId] }),
   })
 }
 
