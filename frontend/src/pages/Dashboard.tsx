@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { useCurrentPick, useFinishPick, usePickProgress, useUpdateProgress } from '../api/hooks'
+import { useCurrentPicks, usePickProgress, useUpdateProgress } from '../api/hooks'
 import type { BookPick, MemberProgress } from '../api/types'
 import { Avatar } from '../components/Avatar'
 import { BookCover } from '../components/BookCover'
@@ -14,16 +14,15 @@ import { btnPrimary, btnSecondary, cardClass, cardLift, colorFor, inputClass } f
 
 export default function Dashboard() {
   const session = useRequiredSession()
-  const current = useCurrentPick(session.groupId)
-  const pick = current.data
-  const progress = usePickProgress(pick?.id)
+  const current = useCurrentPicks(session.groupId)
 
   if (current.isPending) return <Spinner />
   if (current.isError) return <ErrorNote error={current.error} />
-  if (!pick) {
-    return (
-      <>
-        <PageHeading title="Dashboard" />
+
+  return (
+    <>
+      <PageHeading title="Dashboard" />
+      {current.data.length === 0 ? (
         <EmptyState title="Nothing on the shelf right now">
           <p>
             Your club isn’t reading anything at the moment.{' '}
@@ -36,75 +35,93 @@ export default function Dashboard() {
             to nominate a book and pick the next one together.
           </p>
         </EmptyState>
-      </>
-    )
-  }
-
-  const mine = progress.data?.find((p) => p.user.id === session.userId)
-
-  return (
-    <>
-      <PageHeading title="Dashboard" />
-      <div className="space-y-6">
-        <CurrentBookCard pick={pick} />
-
-        <section aria-labelledby="progress-heading">
-          <h2 id="progress-heading" className="mb-3 font-serif text-xl font-semibold">
-            How everyone’s doing
-          </h2>
-          {progress.isPending && <Spinner label="Loading progress…" />}
-          {progress.isError && <ErrorNote error={progress.error} />}
-          {progress.data && (
-            // auto-fit: however many members the group has, they sit side by side
-            // while there's room and wrap onto new rows once there isn't (a couple
-            // of members fill one row on a wide screen; a larger club wraps to
-            // several; a phone gets one column). No column count is hardcoded.
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-4">
-              {progress.data.map((p) => (
-                <MemberCard
-                  key={p.user.id}
-                  progress={p}
-                  total={pick.book.total_pages}
-                  isMe={p.user.id === session.userId}
-                />
-              ))}
-            </div>
-          )}
-        </section>
-
-        {mine && <UpdateForm pick={pick} mine={mine} />}
-
-        <HighlightsSection pickId={pick.id} canAdd />
-      </div>
+      ) : (
+        // Stacked, not a side-by-side grid: each section below is already a full
+        // cluster (book info, everyone's progress, your own update form, a
+        // highlights gallery), so putting two or more next to each other would
+        // cram rather than clarify. A generous gap and each section's own book
+        // card as its visual anchor keep several books from reading as one blob,
+        // whether there's 1, 2, or a handful current at once.
+        <div className="space-y-12">
+          {current.data.map((pick) => (
+            <CurrentPickSection key={pick.id} pick={pick} />
+          ))}
+        </div>
+      )}
     </>
   )
 }
 
-function CurrentBookCard({ pick }: { pick: BookPick }) {
-  const finish = useFinishPick()
-  const { book } = pick
-  const days = daysSince(pick.started_at)
-
-  function onFinish() {
-    if (
-      window.confirm(
-        `Mark “${book.title}” as finished for the whole club?\n\nMake sure everyone has added their rating and thoughts first. They'll show up on the History page.`,
-      )
-    ) {
-      finish.mutate(pick.id)
-    }
-  }
+/** Everything for one currently-reading book: its own info, its own members'
+ * progress, your own update form, its own highlights - entirely independent of
+ * any other book the group might also be reading right now. */
+function CurrentPickSection({ pick }: { pick: BookPick }) {
+  const session = useRequiredSession()
+  const progress = usePickProgress(pick.id)
+  const mine = progress.data?.find((p) => p.user.id === session.userId)
 
   return (
-    <section className={`${cardClass} flex flex-col gap-6 sm:flex-row`}>
+    <section aria-labelledby={`pick-title-${pick.id}`} className="space-y-6">
+      <CurrentBookCard pick={pick} progress={progress.data} />
+
+      <div>
+        {/* h2, a peer of the book title above and of "Update my progress"/
+            "Highlights" below - same flat pattern History already uses for a
+            past pick's book title + Highlights heading, just repeated once per
+            *current* pick here instead of once per past one. */}
+        <h2 className="mb-3 font-serif text-xl font-semibold">How everyone’s doing</h2>
+        {progress.isPending && <Spinner label="Loading progress…" />}
+        {progress.isError && <ErrorNote error={progress.error} />}
+        {progress.data && (
+          // auto-fit: however many members the group has, they sit side by side
+          // while there's room and wrap onto new rows once there isn't (a couple
+          // of members fill one row on a wide screen; a larger club wraps to
+          // several; a phone gets one column). No column count is hardcoded.
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-4">
+            {progress.data.map((p) => (
+              <MemberCard
+                key={p.user.id}
+                progress={p}
+                total={pick.book.total_pages}
+                isMe={p.user.id === session.userId}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {mine && <UpdateForm pick={pick} mine={mine} />}
+
+      <HighlightsSection pickId={pick.id} canAdd />
+    </section>
+  )
+}
+
+function CurrentBookCard({ pick, progress }: { pick: BookPick; progress: MemberProgress[] | undefined }) {
+  const { book } = pick
+  const days = daysSince(pick.started_at)
+  const finishedCount = progress?.filter((p) => p.finished).length
+  const totalMembers = progress?.length
+
+  return (
+    <div className={`${cardClass} flex flex-col gap-6 sm:flex-row`}>
       <BookCover book={book} className="w-36 self-center sm:w-44 sm:self-start" />
       <div className="flex flex-1 flex-col">
-        {/* Forest green, used sparingly, marks the two reading-status states
-            (currently-reading here, "Finished" on History cards). */}
-        <span className="inline-block w-fit rounded-full bg-forest-100 px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-forest-800">
-          Currently reading
-        </span>
-        <h2 className="mt-2 font-serif text-3xl font-semibold leading-tight text-ink-900">{book.title}</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Forest green, used sparingly, marks the two reading-status states
+              (currently-reading here, "Finished" on History cards). */}
+          <span className="inline-block w-fit rounded-full bg-forest-100 px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-forest-800">
+            Currently reading
+          </span>
+          {finishedCount !== undefined && totalMembers !== undefined && (
+            <span className="text-xs text-ink-600">
+              {finishedCount} of {totalMembers} finished
+            </span>
+          )}
+        </div>
+        <h2 id={`pick-title-${pick.id}`} className="mt-2 font-serif text-3xl font-semibold leading-tight text-ink-900">
+          {book.title}
+        </h2>
         <p className="mt-1 text-lg text-ink-600">by {book.author}</p>
         <dl className="mt-4 flex flex-wrap gap-x-8 gap-y-2 text-sm">
           <div>
@@ -122,23 +139,20 @@ function CurrentBookCard({ pick }: { pick: BookPick }) {
           )}
         </dl>
         <div className="mt-auto pt-5">
-          {finish.isError && (
-            <div className="mb-3">
-              <ErrorNote error={finish.error} />
-            </div>
-          )}
-          <button type="button" onClick={onFinish} disabled={finish.isPending} className={btnSecondary}>
-            {finish.isPending ? 'Saving…' : 'Mark as finished'}
-          </button>
+          <Link
+            to={`/discussion/${pick.id}`}
+            className="text-sm font-semibold text-burgundy-800 underline underline-offset-2 transition-colors duration-200 hover:text-burgundy-900"
+          >
+            Discuss this book →
+          </Link>
         </div>
       </div>
-    </section>
+    </div>
   )
 }
 
 function MemberCard({ progress, total, isMe }: { progress: MemberProgress; total: number | null; isMe: boolean }) {
-  const { user, current_page } = progress
-  const done = total !== null && current_page >= total
+  const { user, current_page, finished } = progress
   return (
     <article className={`${cardClass} ${cardLift} ${isMe ? 'ring-2 ring-burgundy-600/40' : ''}`}>
       <header className="mb-4 flex items-center gap-3">
@@ -149,18 +163,37 @@ function MemberCard({ progress, total, isMe }: { progress: MemberProgress; total
             {isMe && <span className="ml-2 rounded-full bg-brass-100 px-2 py-0.5 text-xs font-medium text-brass-900">you</span>}
           </h3>
           <p className="text-xs text-ink-600">
-            {done ? 'Finished 🎉' : progress.updated_at ? `Updated ${formatDate(progress.updated_at)}` : 'Hasn’t started yet'}
+            {finished && progress.finished_at
+              ? `Finished ${formatDate(progress.finished_at)}`
+              : progress.updated_at
+                ? `Updated ${formatDate(progress.updated_at)}`
+                : 'Hasn’t started yet'}
           </p>
         </div>
       </header>
-      <ProgressBar page={current_page} total={total} barClass={colorFor(user.id).bar} label={user.name} />
+      {finished ? (
+        <p className="flex items-center gap-1.5 text-sm font-semibold text-forest-700">
+          <span aria-hidden="true">✓</span> Finished
+        </p>
+      ) : (
+        <ProgressBar page={current_page} total={total} barClass={colorFor(user.id).bar} label={user.name} />
+      )}
     </article>
   )
 }
 
-/** Quick "update my progress / add my thoughts" form. */
+/** Quick "update my progress / add my thoughts" form, plus the one-way "I
+ * finished reading this" action - the per-member replacement for the old
+ * group-wide "Mark as finished" button. */
 function UpdateForm({ pick, mine }: { pick: BookPick; mine: MemberProgress }) {
+  // Two separate mutation instances, not one shared between both actions: the
+  // finish toggle and the page/rating/thoughts save are independent things a
+  // person can click, and sharing one would leak state between them - clicking
+  // "finished" would show "Saved ✓" next to the Save button, or an error from
+  // one action would appear to belong to the other. Same reasoning NominationRow
+  // uses to keep voting and promoting independent.
   const update = useUpdateProgress(pick.id)
+  const finishToggle = useUpdateProgress(pick.id)
   const total = pick.book.total_pages
 
   // Form state is seeded once from the saved values. It's a string for the page so
@@ -184,19 +217,40 @@ function UpdateForm({ pick, mine }: { pick: BookPick; mine: MemberProgress }) {
     setter(value)
   }
 
+  function onFinishToggle() {
+    finishToggle.mutate({ finished: !mine.finished })
+  }
+
   return (
-    <section className={cardClass} aria-labelledby="update-heading">
-      <h2 id="update-heading" className="font-serif text-xl font-semibold">
-        Update my progress
-      </h2>
+    <section className={cardClass} aria-labelledby={`update-heading-${pick.id}`}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {/* id must be unique: several of these can be on the page at once now,
+            one per current pick, unlike when there was only ever one. */}
+        <h2 id={`update-heading-${pick.id}`} className="font-serif text-xl font-semibold">
+          Update my progress
+        </h2>
+        <button type="button" onClick={onFinishToggle} disabled={finishToggle.isPending} className={btnSecondary}>
+          {finishToggle.isPending ? 'Saving…' : mine.finished ? 'Undo "finished"' : 'I finished reading this ✓'}
+        </button>
+      </div>
+      {finishToggle.isError && (
+        <div className="mt-3">
+          <ErrorNote error={finishToggle.error} />
+        </div>
+      )}
+      {mine.finished && (
+        <p role="status" className="mt-3 text-sm font-medium text-forest-700">
+          You’ve marked this one finished. Once everyone has, it moves to History on its own.
+        </p>
+      )}
       <form onSubmit={onSubmit} className="mt-4 grid gap-5 md:grid-cols-[minmax(0,16rem)_1fr]">
         <div className="space-y-5">
           <div>
-            <label htmlFor="page" className="mb-1 block text-sm font-medium">
+            <label htmlFor={`page-${pick.id}`} className="mb-1 block text-sm font-medium">
               I’m on page{total !== null && <span className="font-normal text-ink-600"> (of {total})</span>}
             </label>
             <input
-              id="page"
+              id={`page-${pick.id}`}
               type="number"
               inputMode="numeric"
               min={0}
@@ -217,11 +271,11 @@ function UpdateForm({ pick, mine }: { pick: BookPick; mine: MemberProgress }) {
           </div>
         </div>
         <div className="flex flex-col">
-          <label htmlFor="thoughts" className="mb-1 block text-sm font-medium">
+          <label htmlFor={`thoughts-${pick.id}`} className="mb-1 block text-sm font-medium">
             My thoughts
           </label>
           <textarea
-            id="thoughts"
+            id={`thoughts-${pick.id}`}
             rows={4}
             maxLength={5000}
             value={thoughts}

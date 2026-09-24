@@ -90,6 +90,16 @@ class Club:
         )
         assert r.status_code == 200, r.text
 
+    def finish(self, name: str, pick_id: int, finished: bool = True) -> dict:
+        r = self.client.put(
+            f"/picks/{pick_id}/progress", json={"finished": finished}, headers=self.h(name)
+        )
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def pick_status(self, pick_id: int, *, as_: str = "Ann") -> str:
+        return self.client.get(f"/picks/{pick_id}", headers=self.h(as_)).json()["status"]
+
     def highlight(self, name: str, pick_id: int, cloud_name: str, **fields) -> dict:
         """A highlight with a well-formed, matching-cloud image_url (see
         cloudinary_settings below - creating one for real requires Cloudinary to

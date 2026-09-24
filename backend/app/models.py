@@ -101,7 +101,15 @@ class Book(Base):
 
 
 class BookPick(Base):
-    """A book a group is reading / has read. `status` says where it is in that life."""
+    """A book a group is reading / has read. `status` says where it is in that life.
+
+    A group can have any number of picks with status CURRENT at once - there is
+    deliberately no "one current pick per group" constraint here (there used to be
+    one, a partial unique index; it's gone as of this table's current shape).
+    Each pick, and each member's progress against it, is independent: see
+    MemberProgress.finished and routers/progress.py's completion check, which is
+    scoped to a single pick_id and never assumes a group has only one going.
+    """
 
     __tablename__ = "book_picks"
 
@@ -118,18 +126,6 @@ class BookPick(Base):
 
     book: Mapped[Book] = relationship(lazy="joined")
 
-    __table_args__ = (
-        # "A group is reading one book at a time", enforced by the database
-        # itself: a partial unique index over only the rows that are 'current'.
-        # This holds even if two requests race past the application-level check.
-        Index(
-            "uq_book_picks_one_current_per_group",
-            "group_id",
-            unique=True,
-            postgresql_where=text("status = 'current'"),
-        ),
-    )
-
 
 class MemberProgress(Base):
     __tablename__ = "member_progress"
@@ -140,6 +136,14 @@ class MemberProgress(Base):
     current_page: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     rating: Mapped[int | None] = mapped_column(Integer)
     thoughts_note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # A member's own "I finished reading this" flag, independent of every other
+    # member's. A pick moves group-wide from current to past once every current
+    # GroupMember has finished=true on their row for *that* pick - see
+    # routers/progress.py's completion check. Setting current_page to the book's
+    # total_pages is not treated as "finished" on its own: the page count can be
+    # unknown, approximate, or just never updated, so this is an explicit signal.
+    finished: Mapped[bool] = mapped_column(default=False, server_default="false")
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

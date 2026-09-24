@@ -1,11 +1,17 @@
-"""Book picks: what a group is reading now, has read, or has lined up."""
+"""Book picks: what a group is reading now, has read, or has lined up.
+
+A group can have any number of picks with status "current" at once - there is no
+"one current pick per group" rule here (there used to be, enforced by a database
+index; it's gone, along with the application-level checks that backed it up). See
+routers/progress.py for how a pick now moves from current to past: automatically,
+once every member has marked themselves finished on that specific pick, not by any
+group-wide action here.
+"""
 
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
 
 from app.deps import DB, MemberGroup, MemberPick
 from app.models import Book, BookPick, PickStatus
@@ -16,39 +22,11 @@ from app.schemas.pick import PickCreate, PickOut, PickUpdate
 group_router = APIRouter(prefix="/groups/{group_id}/picks", tags=["picks"])
 router = APIRouter(prefix="/picks", tags=["picks"])
 
-_ONE_CURRENT = "This group already has a current pick. Mark it as past first."
-
-
-def _has_current(db: Session, group_id: int, *, excluding: int | None = None) -> bool:
-    query = select(BookPick.id).where(
-        BookPick.group_id == group_id, BookPick.status == PickStatus.CURRENT
-    )
-    if excluding is not None:
-        query = query.where(BookPick.id != excluding)
-    return db.scalar(query) is not None
-
-
-def _commit_or_409(db: Session) -> None:
-    """Commit, translating a violation of the one-current-pick-per-group index into 409.
-
-    The friendly pre-check in each route covers the normal case; this catches two
-    requests racing past that check, which only the database index can settle.
-    """
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        if "uq_book_picks_one_current_per_group" in str(exc.orig):
-            raise HTTPException(status.HTTP_409_CONFLICT, _ONE_CURRENT) from exc
-        raise
-
 
 @group_router.post("", response_model=PickOut, status_code=status.HTTP_201_CREATED)
 def create_pick(group: MemberGroup, body: PickCreate, db: DB) -> BookPick:
     if db.get(Book, body.book_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Book not found")
-    if body.status == PickStatus.CURRENT and _has_current(db, group.id):
-        raise HTTPException(status.HTTP_409_CONFLICT, _ONE_CURRENT)
     _check_dates(body.started_at, body.finished_at)
 
     pick = BookPick(
@@ -62,7 +40,7 @@ def create_pick(group: MemberGroup, body: PickCreate, db: DB) -> BookPick:
     if pick.status == PickStatus.CURRENT and pick.started_at is None:
         pick.started_at = datetime.now(UTC)
     db.add(pick)
-    _commit_or_409(db)
+    db.commit()
     return pick
 
 
@@ -74,7 +52,11 @@ def list_picks(
 ) -> list[BookPick]:
     """List a group's picks, optionally only one status (?status=current|past|nominated).
 
-    Newest activity first, so the History page gets most-recently-finished on top.
+    With no filter or status=current, this can return several rows now (a group
+    may be reading more than one book at once) - callers should never assume a
+    single result. Newest activity first, so the History page gets
+    most-recently-finished on top, and the Dashboard gets the most recently
+    started current pick first too.
     """
     query = select(BookPick).where(BookPick.group_id == group.id)
     if status_filter is not None:
@@ -93,18 +75,19 @@ def get_pick(pick: MemberPick) -> BookPick:
 
 @router.patch("/{pick_id}", response_model=PickOut)
 def update_pick(pick: MemberPick, body: PickUpdate, db: DB) -> BookPick:
-    """Change a pick's status and/or dates (e.g. mark the current book as finished)."""
+    """Change a pick's status and/or dates directly.
+
+    Nothing in the frontend calls this to move a pick from current to past
+    anymore (see routers/progress.py's completion check for how that actually
+    happens now) - this stays available as a general-purpose edit for the cases
+    that check doesn't cover: correcting a start date, or setting up a pick's
+    status by hand.
+    """
     sent = body.model_fields_set  # only touch what the client actually sent
 
     if "status" in sent:
         if body.status is None:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "status cannot be null")
-        if (
-            body.status == PickStatus.CURRENT
-            and pick.status != PickStatus.CURRENT
-            and _has_current(db, pick.group_id, excluding=pick.id)
-        ):
-            raise HTTPException(status.HTTP_409_CONFLICT, _ONE_CURRENT)
         pick.status = body.status
     for field in ("started_at", "finished_at"):
         if field in sent:
@@ -118,7 +101,7 @@ def update_pick(pick: MemberPick, body: PickUpdate, db: DB) -> BookPick:
         pick.started_at = datetime.now(UTC)
 
     _check_dates(pick.started_at, pick.finished_at)
-    _commit_or_409(db)
+    db.commit()
     return pick
 
 

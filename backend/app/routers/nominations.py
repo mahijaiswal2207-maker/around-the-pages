@@ -102,24 +102,17 @@ def remove_vote(nomination: MemberNomination, user: CurrentUser, db: DB) -> Nomi
 
 @router.post("/{nomination_id}/promote", response_model=PickOut, status_code=status.HTTP_201_CREATED)
 def promote_nomination(nomination: MemberNomination, db: DB) -> BookPick:
-    """Start reading a nominated book: make it the group's current pick.
+    """Start reading a nominated book: add it to the group's current picks.
 
     Not in the original route list, but without it voting has no outcome: the ballot
-    would fill up and nothing could ever turn a winner into the current book. It
+    would fill up and nothing could ever turn a winner into a current book. It
     creates the pick and removes the nomination (and its votes) in ONE transaction,
     so a failure can't leave the book both "current" and still on the ballot.
-    """
-    already_current = db.scalar(
-        select(BookPick.id).where(
-            BookPick.group_id == nomination.group_id, BookPick.status == PickStatus.CURRENT
-        )
-    )
-    if already_current is not None:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "This group already has a current pick. Mark it as past first.",
-        )
 
+    A group can be reading any number of books at once (no "one current pick"
+    rule - see models.py's BookPick), so this never touches any other pick: no
+    check, no conflict, nothing else changes status.
+    """
     pick = BookPick(
         group_id=nomination.group_id,
         book_id=nomination.book_id,
@@ -128,12 +121,5 @@ def promote_nomination(nomination: MemberNomination, db: DB) -> BookPick:
     )
     db.add(pick)
     db.delete(nomination)  # votes go with it via the ORM cascade
-    try:
-        db.commit()
-    except IntegrityError as exc:  # lost a race for the one-current-pick index
-        db.rollback()
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "This group already has a current pick. Mark it as past first.",
-        ) from exc
+    db.commit()
     return pick

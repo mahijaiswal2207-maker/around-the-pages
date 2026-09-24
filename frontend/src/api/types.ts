@@ -62,6 +62,10 @@ export interface MemberProgress {
   current_page: number
   rating: number | null
   thoughts_note: string
+  /** This member's own "I finished reading this" flag - independent of every
+   * other member's. A pick moves to History once every current member's is true. */
+  finished: boolean
+  finished_at: string | null
   updated_at: string | null
 }
 
@@ -69,6 +73,7 @@ export interface ProgressUpdate {
   current_page?: number
   rating?: number | null
   thoughts_note?: string
+  finished?: boolean
 }
 
 export interface Comment {

@@ -102,9 +102,20 @@ def test_promote_starts_the_book_and_clears_the_nomination(club):
     assert _ballot(club, "Ann") == []  # nomination (and its votes) gone
 
 
-def test_promote_refuses_when_a_book_is_already_current(club):
-    club.start_pick("Ann", club.book("Ann", "Current")["id"])
+def test_promote_is_allowed_alongside_an_existing_current_pick(club):
+    # No "finish the current book first" rule: promoting a second (or third) book
+    # never touches whatever's already current.
+    existing = club.start_pick("Ann", club.book("Ann", "Current")["id"])
     nid = _nominate(club, "Ann", club.book("Ann", "Next")["id"]).json()["id"]
     r = club.client.post(f"/nominations/{nid}/promote", headers=club.h("Ann"))
-    assert r.status_code == 409
-    assert len(_ballot(club, "Ann")) == 1  # nothing was lost
+    assert r.status_code == 201
+    assert r.json()["status"] == "current"
+
+    current_ids = {
+        p["id"]
+        for p in club.client.get(
+            f"/groups/{club.group_id}/picks", params={"status": "current"}, headers=club.h("Ann")
+        ).json()
+    }
+    assert current_ids == {existing["id"], r.json()["id"]}
+    assert _ballot(club, "Ann") == []  # promoted nomination is gone, same as any other promote

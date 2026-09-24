@@ -1,14 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import {
-  useBookSearch,
-  useCurrentPick,
-  useNominate,
-  useNominations,
-  usePromoteNomination,
-  useTrendingBooks,
-  useVote,
-} from '../api/hooks'
+import { useBookSearch, useNominate, useNominations, usePromoteNomination, useTrendingBooks, useVote } from '../api/hooks'
 import type { BookCandidate, Nomination } from '../api/types'
 import { BookCover } from '../components/BookCover'
 import { EmptyState, ErrorNote, PageHeading, Spinner } from '../components/ui'
@@ -18,7 +10,6 @@ import { btnPrimary, btnSecondary, cardClass, cardLift, inputClass } from '../st
 export default function Vote() {
   const session = useRequiredSession()
   const nominations = useNominations(session.groupId)
-  const current = useCurrentPick(session.groupId)
 
   return (
     <>
@@ -42,7 +33,6 @@ export default function Vote() {
                   groupId={session.groupId}
                   // The list arrives sorted by votes, so index 0 with any votes is the front-runner.
                   leading={i === 0 && n.vote_count > 0}
-                  canStart={current.data === null}
                 />
               ))}
             </ul>
@@ -59,12 +49,10 @@ function NominationRow({
   nomination: n,
   groupId,
   leading,
-  canStart,
 }: {
   nomination: Nomination
   groupId: number
   leading: boolean
-  canStart: boolean
 }) {
   // Hooks live in the row so each book has independent pending/error state: voting on
   // one doesn't grey out the buttons on the others.
@@ -73,7 +61,10 @@ function NominationRow({
   const navigate = useNavigate()
 
   function onStart() {
-    if (window.confirm(`Start “${n.book.title}” as your club’s current book? It will leave the ballot.`)) {
+    // No "finish the current book first" check: a group can be reading any number
+    // of books at once, so starting this one never touches whatever else is
+    // already current.
+    if (window.confirm(`Start reading “${n.book.title}”? It will leave the ballot.`)) {
       // Once started, the book is now current, so take them to where it lives.
       promote.mutate(n.id, { onSuccess: () => navigate('/') })
     }
@@ -110,14 +101,8 @@ function NominationRow({
           >
             {n.has_voted ? 'Remove my vote' : 'Vote'}
           </button>
-          <button
-            type="button"
-            onClick={onStart}
-            disabled={!canStart || promote.isPending}
-            title={canStart ? undefined : 'Finish the current book first'}
-            className={btnSecondary}
-          >
-            Start reading
+          <button type="button" onClick={onStart} disabled={promote.isPending} className={btnSecondary}>
+            {promote.isPending ? 'Starting…' : 'Start reading'}
           </button>
         </div>
       </div>

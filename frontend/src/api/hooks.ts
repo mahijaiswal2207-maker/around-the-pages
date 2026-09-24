@@ -27,17 +27,26 @@ const picksQuery = (groupId: number, status: PickStatus) =>
     queryFn: () => api<BookPick[]>(`/groups/${groupId}/picks`, { query: { status } }),
   })
 
-/** The group's current book, or null if they aren't reading anything right now. */
-export function useCurrentPick(groupId: number) {
-  return useQuery({
-    ...picksQuery(groupId, 'current'),
-    // The backend guarantees at most one current pick per group.
-    select: (picks) => picks[0] ?? null,
-  })
+/** Every book the group is currently reading - could be none, one, or several;
+ * there's no "one current pick" rule on the backend, so this is never narrowed
+ * to a single result. Most-recently-started first (the backend's own order). */
+export function useCurrentPicks(groupId: number) {
+  return useQuery(picksQuery(groupId, 'current'))
 }
 
 export function usePastPicks(groupId: number) {
   return useQuery(picksQuery(groupId, 'past'))
+}
+
+/** One pick by id, whatever its status. Used by the pick-scoped Discussion route
+ * (/discussion/:pickId) to show the book's title even though - now that a group
+ * can have several current picks - there's no single "the current pick" to look
+ * it up from anymore. */
+export function usePick(pickId: number) {
+  return useQuery({
+    queryKey: ['pick', pickId],
+    queryFn: () => api<BookPick>(`/picks/${pickId}`),
+  })
 }
 
 /** Exported as options (not a hook) so History can run one per pick via useQueries. */
@@ -122,10 +131,17 @@ export function useUpdateProgress(pickId: number) {
   return useMutation({
     mutationFn: (update: ProgressUpdate) =>
       api<MemberProgress>(`/picks/${pickId}/progress`, { method: 'PUT', body: update }),
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: ['progress', pickId] })
       // Moving to a later page can un-gate spoilers, so the thread must be re-fetched.
       qc.invalidateQueries({ queryKey: ['comments', pickId] })
+      // Setting `finished` might have just completed this pick (every member
+      // finished -> the backend moves it current -> past on its own). Refetch
+      // every picks list, not just this group's - simplest way to catch that
+      // without threading a groupId through this hook too.
+      if (variables.finished !== undefined) {
+        qc.invalidateQueries({ queryKey: ['picks'] })
+      }
     },
   })
 }
@@ -144,14 +160,6 @@ export function usePostComment(pickId: number) {
 /** Fetch one comment's real text, bypassing spoiler gating ("reveal anyway"). */
 export function revealComment(commentId: number) {
   return api<Comment>(`/comments/${commentId}`)
-}
-
-export function useFinishPick() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (pickId: number) => api<BookPick>(`/picks/${pickId}`, { method: 'PATCH', body: { status: 'past' } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['picks'] }),
-  })
 }
 
 export function useVote(groupId: number) {

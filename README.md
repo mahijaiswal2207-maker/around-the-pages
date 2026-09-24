@@ -1,6 +1,6 @@
 # Around the Pages
 
-A small web app for a book club, of any size: see what everyone is reading and how far along they are, discuss the book without spoiling it for slower readers, share photos of quotes and passages worth remembering, look back at past books and everyone's ratings, and vote on what to read next.
+A small web app for a book club, of any size, reading any number of books at once: see what everyone is reading and how far along they are, discuss each book without spoiling it for slower readers, share photos of quotes and passages worth remembering, look back at past books and everyone's ratings, and vote on what to read next.
 
 - **Backend:** FastAPI, SQLAlchemy 2, Alembic, Postgres (`backend/`)
 - **Frontend:** React 19, Vite, TypeScript, Tailwind CSS 4, TanStack Query (`frontend/`)
@@ -112,7 +112,7 @@ cd backend
 pytest
 ```
 
-The suite runs against real Postgres because the guarantees that matter (one current pick per group, one vote per user, atomic upserts) are database behaviour. It refuses to run against any database whose name doesn't contain `test`.
+The suite runs against real Postgres because the guarantees that matter (one vote per user per nomination, atomic upserts, a group name that's actually unique) are database behaviour. It refuses to run against any database whose name doesn't contain `test`.
 
 ## API overview
 
@@ -169,14 +169,26 @@ Two things worth knowing:
 - `POST /picks/{id}/highlights` checks that `image_url` actually starts with `https://res.cloudinary.com/{our cloud name}/` before saving it. This isn't a hard security boundary (the column is still just a string), but it keeps the route from becoming "paste any external image URL into someone's highlights feed" - the whole point of signing uploads is that they went through *our* Cloudinary account.
 - Like every other write in this app, the uploader is always the caller (`X-User-Id`), never a client-supplied field - `HighlightCreate` has no `user_id` at all.
 
+### A group can read several books at once; a book leaves once everyone's finished it
+
+There is no "one current pick per group" rule (there used to be, a partial unique index; it's gone). Starting a book (`POST /nominations/{id}/promote`, or `POST /groups/{id}/picks` directly) never touches any other pick, so a club can have as many books going at once as it likes. The Dashboard renders one independent section per current pick - its own cover/info, its own members' progress, your own update form, its own highlights gallery - and Discussion is scoped the same way: `/discussion/:pickId` is one book's thread, and the bare `/discussion` nav link goes straight there when there's exactly one current book, or shows a small chooser when there's more than one.
+
+A pick moves itself from "current" to "past" - there's no group-wide "mark as finished" button anymore. Each member has their own `finished` flag on `MemberProgress` (`PUT /picks/{id}/progress` with `{"finished": true}`); the moment every *current* `GroupMember` of that pick's group has it set, the backend moves that one pick to "past" and stamps its `finished_at`. That check:
+
+- Is scoped to a single `pick_id`, never "the group's" progress - with several current picks possible, each finishes independently (see `_complete_pick_if_everyone_finished` in `backend/app/routers/progress.py`).
+- Reads group membership fresh every time, not a snapshot taken when the pick started - a member who joins partway through has to finish it too before it completes, however long ago everyone else did.
+- Only ever moves forward. Unfinishing (`{"finished": false}`) after the group has already completed a pick doesn't reopen it.
+
+`PATCH /picks/{id}` can still set a pick's status by hand (kept as a general-purpose edit, and used by the test suite as a fixture shortcut) - the frontend just never calls it for this anymore.
+
 ### Additions beyond the original spec
 
-- `POST /nominations/{id}/promote`: turns a nominated book into the current pick and removes it from the ballot, atomically. Without it, voting has no outcome.
-- A **Start a new club** option on the join screen, plus **Start reading** (Vote page) and **Mark as finished** (Dashboard) buttons. Without them, the only way to get a club started or to move a book into History would be calling the API by hand.
+- `POST /nominations/{id}/promote`: turns a nominated book into a current pick and removes it from the ballot, atomically. Without it, voting has no outcome.
+- A **Start a new club** option on the join screen, and a **Start reading** button (Vote page). Without them, the only way to get a club started or a book off the ballot would be calling the API by hand.
 - A **Settings** page (member-only, reachable from the nav): the group's name, its invite code with a copy button, and the member roster.
 - `GET /books/trending`, so the Vote page's nominate section is never empty before anyone searches (above).
 - `Comment.author_page_at_post` (above), and a nullable `Book.total_pages`: Open Library often has no page count, so nominating never requires one - the nominate UI offers an optional field for it, and a member's progress shows "Page N · Total pages unknown" instead of a bar for a book without one.
-- The database itself enforces "one current pick per group" (a partial unique index), "one vote per user per nomination" (composite key), "a book can be on the ballot once", "group names are unique", and "a highlight's page number, if given, is positive" (all above).
+- The database itself enforces "one vote per user per nomination" (composite key), "a book can be on the ballot once", "group names are unique", and "a highlight's page number, if given, is positive" (all above).
 
 ## Visual design: "cozy vintage library"
 

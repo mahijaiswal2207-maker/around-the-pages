@@ -1,24 +1,38 @@
 import { useMutation } from '@tanstack/react-query'
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
-import { revealComment, useComments, useCurrentPick, usePickProgress, usePostComment } from '../api/hooks'
+import { Link, Navigate, useParams } from 'react-router-dom'
+import { revealComment, useComments, useCurrentPicks, usePick, usePickProgress, usePostComment } from '../api/hooks'
 import type { Comment } from '../api/types'
 import { Avatar } from '../components/Avatar'
+import { BookCover } from '../components/BookCover'
 import { EmptyState, ErrorNote, PageHeading, Spinner } from '../components/ui'
 import { formatDateTime } from '../format'
 import { useRequiredSession } from '../useSession'
-import { btnPrimary, btnSecondary, cardClass, inputClass } from '../styles'
+import { btnPrimary, btnSecondary, cardClass, cardLift, inputClass } from '../styles'
 
+/**
+ * A group can be reading several books at once now, each with its own thread, so
+ * "Discussion" in the nav can no longer just mean "the" current book's. This
+ * component covers both halves of that:
+ *  - /discussion (no id): zero current books -> the old empty state; exactly one
+ *    -> skip straight to it, so the common case (most clubs, most of the time)
+ *    feels exactly like it did before; more than one -> a small chooser.
+ *  - /discussion/:pickId: the actual thread, unchanged from before apart from
+ *    reading which pick from the URL instead of assuming there's only one.
+ */
 export default function Discussion() {
+  const { pickId } = useParams()
+  return pickId ? <DiscussionThread pickId={Number(pickId)} /> : <DiscussionChooser />
+}
+
+function DiscussionChooser() {
   const session = useRequiredSession()
-  const current = useCurrentPick(session.groupId)
-  const pick = current.data
-  const comments = useComments(pick?.id)
-  const progress = usePickProgress(pick?.id)
+  const current = useCurrentPicks(session.groupId)
 
   if (current.isPending) return <Spinner />
   if (current.isError) return <ErrorNote error={current.error} />
-  if (!pick) {
+
+  if (current.data.length === 0) {
     return (
       <>
         <PageHeading title="Discussion" />
@@ -38,6 +52,43 @@ export default function Discussion() {
     )
   }
 
+  if (current.data.length === 1) {
+    return <Navigate to={`/discussion/${current.data[0].id}`} replace />
+  }
+
+  return (
+    <>
+      <PageHeading title="Discussion" />
+      <p className="mb-4 text-ink-600">Your club is reading a few books right now - pick one to open its thread.</p>
+      <ul className="space-y-3">
+        {current.data.map((pick) => (
+          <li key={pick.id} className={`${cardClass} ${cardLift} flex flex-wrap items-center gap-4`}>
+            <BookCover book={pick.book} className="w-14 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <h2 className="font-serif text-lg font-semibold text-ink-900">{pick.book.title}</h2>
+              <p className="text-sm text-ink-600">by {pick.book.author}</p>
+            </div>
+            <Link to={`/discussion/${pick.id}`} className={btnPrimary}>
+              Open discussion
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
+function DiscussionThread({ pickId }: { pickId: number }) {
+  const session = useRequiredSession()
+  const pickQuery = usePick(pickId)
+  const pick = pickQuery.data
+  const comments = useComments(pick ? pickId : undefined)
+  const progress = usePickProgress(pick ? pickId : undefined)
+
+  if (pickQuery.isPending) return <Spinner />
+  if (pickQuery.isError) return <ErrorNote error={pickQuery.error} />
+  if (!pick) return null // isError above covers "not found"/"not a member"; this never renders
+
   const myPage = progress.data?.find((p) => p.user.id === session.userId)?.current_page ?? 0
   const total = pick.book.total_pages
 
@@ -49,6 +100,15 @@ export default function Discussion() {
           {total !== null && ` of ${total}`}
         </p>
       </PageHeading>
+
+      <p className="mb-2 text-sm">
+        <Link
+          to="/discussion"
+          className="font-semibold text-ink-600 underline underline-offset-2 transition-colors duration-200 hover:text-ink-800"
+        >
+          ← All discussions
+        </Link>
+      </p>
 
       <p className="mb-5 rounded-lg bg-brass-50 px-4 py-3 text-sm text-brass-900">
         Comments marked as spoilers stay hidden until you’ve read as far as the person who wrote them.{' '}

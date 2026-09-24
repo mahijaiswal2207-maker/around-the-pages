@@ -13,12 +13,19 @@ class ProgressUpsert(BaseModel):
     current_page: int | None = Field(default=None, ge=0)
     rating: int | None = Field(default=None, ge=1, le=5)
     thoughts_note: str | None = Field(default=None, max_length=5000)
+    # "I finished reading this" - independent of current_page (which might be
+    # unset, approximate, or capped by an unknown total_pages) and of every other
+    # member's own finished flag. Sending true is what the route checks against
+    # the rest of the group to decide whether the pick as a whole is done; sending
+    # false clears it back (see routers/progress.py for exactly what each does).
+    finished: bool | None = Field(default=None)
 
-    @field_validator("current_page", "thoughts_note")
+    @field_validator("current_page", "thoughts_note", "finished")
     @classmethod
     def not_null_if_sent(cls, v, info):
-        # current_page and thoughts_note are non-nullable columns, so an explicit
-        # null is a client error rather than something to silently ignore.
+        # current_page, thoughts_note and finished are all non-nullable columns,
+        # so an explicit null for any of them is a client error, not something to
+        # silently ignore.
         if v is None:
             raise ValueError(f"{info.field_name} cannot be null")
         return v
@@ -32,4 +39,6 @@ class MemberProgressOut(BaseModel):
     current_page: int
     rating: int | None
     thoughts_note: str
+    finished: bool
+    finished_at: datetime | None
     updated_at: datetime | None

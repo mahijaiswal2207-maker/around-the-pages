@@ -16,6 +16,7 @@ export default function App() {
         <Route element={<Layout />}>
           <Route index element={<Dashboard />} />
           <Route path="discussion" element={<Discussion />} />
+          <Route path="discussion/:pickId" element={<Discussion />} />
           <Route path="history" element={<History />} />
           <Route path="vote" element={<Vote />} />
           <Route path="settings" element={<Settings />} />
