@@ -8,13 +8,14 @@ in it, so it refuses to run against any database whose name doesn't contain "tes
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import make_url
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.config import Settings, get_settings
 from app.database import Base, get_db
 from app.main import app
+from app.models import EmailVerificationToken, PasswordResetToken, User
 
 # Read via Settings so TEST_DATABASE_URL can come from backend/.env or the environment.
 TEST_DATABASE_URL = Settings().test_database_url
@@ -33,6 +34,28 @@ def engine():
     engine.dispose()
 
 
+def _test_settings(**overrides) -> Settings:
+    """A Settings instance that never reads real third-party credentials out of
+    backend/.env, regardless of what a developer's own .env has configured for
+    manual testing - a previous round's real Cloudinary account, and this
+    round's real Resend account, have each independently ended up in a
+    developer's own .env at different points, and a plain `Settings()` would
+    otherwise pick them up and make tests fire real network requests (as
+    happened here: registering a member used to attempt a real, failing POST to
+    Resend on every single test that creates one - see docs/BUILD_NOTES.md).
+    Callers layer their own overrides on top of these blanked-out defaults.
+    """
+    defaults = {
+        "cloudinary_cloud_name": "",
+        "cloudinary_api_key": "",
+        "cloudinary_api_secret": "",
+        "resend_api_key": "",
+        "from_email": "",
+    }
+    defaults.update(overrides)
+    return Settings(**defaults)
+
+
 @pytest.fixture
 def client(engine):
     """A TestClient wired to the test DB, with every table emptied before each test."""
@@ -47,29 +70,123 @@ def client(engine):
             yield db
 
     app.dependency_overrides[get_db] = override_get_db
-    with TestClient(app) as c:
+    app.dependency_overrides[get_settings] = lambda: _test_settings()
+    # https, not http: the auth cookie is Secure (see app/routers/auth.py), and a
+    # Secure cookie is only ever stored/resent by an http client - including
+    # httpx's, which is what TestClient wraps - over what it considers a secure
+    # scheme. Verified directly (see docs/BUILD_NOTES.md) before relying on it:
+    # base_url="http://testserver" silently drops the cookie on the very next
+    # request, which looked like a 401 bug in *this test helper*, not a one-line
+    # base_url fix, the first time it was tried.
+    with TestClient(app, base_url="https://testserver") as c:
         yield c
     app.dependency_overrides.clear()
 
 
-class Club:
-    """Test helper: a group plus a few members, each with ready-made auth headers."""
+def read_verification_token(engine: Engine, email: str) -> str:
+    """The real EmailVerificationToken a register/resend call just minted for this
+    email - read straight from the database rather than "the email that was
+    sent" (Resend isn't configured in tests; see app/services/email.py, which
+    logs instead of sending when it isn't). Used by Club.join() for every
+    fixture that needs an already-verified member, and directly by test_auth.py
+    for the handful of tests that exercise verification as behaviour in its own
+    right (an expired/unknown/already-used token, etc).
+    """
+    Session = sessionmaker(bind=engine, expire_on_commit=False)
+    with Session() as db:
+        return db.execute(
+            select(EmailVerificationToken.token)
+            .join(User, User.id == EmailVerificationToken.user_id)
+            .where(User.email == email)
+        ).scalar_one()
 
-    def __init__(self, client: TestClient, name: str = "Test Club"):
+
+def read_password_reset_token(engine: Engine, email: str) -> str:
+    """Same idea as read_verification_token, for POST /auth/forgot-password's
+    PasswordResetToken instead."""
+    Session = sessionmaker(bind=engine, expire_on_commit=False)
+    with Session() as db:
+        return db.execute(
+            select(PasswordResetToken.token)
+            .join(User, User.id == PasswordResetToken.user_id)
+            .where(User.email == email)
+        ).scalar_one()
+
+
+class Club:
+    """Test helper: a group plus a few members, each with a ready-made auth cookie
+    header from a real register -> verify -> log in run through the actual routes.
+
+    The group itself is created by whichever member joins first (group creation
+    now requires being signed in - see routers/groups.py's create_group) - so
+    `Club(client, engine); c.join("Ann"); c.join("Ben")` still reads exactly like
+    it did before real auth: the first join() implicitly founds the club, every
+    join() after that uses its invite code. No existing test file needed to
+    change to accommodate that; only this class's internals did.
+    """
+
+    def __init__(self, client: TestClient, engine: Engine, name: str = "Test Club"):
         self.client = client
-        group = client.post("/groups", json={"name": name}).json()
-        self.group_id = group["id"]
-        self.invite_code = group["invite_code"]
+        self._engine = engine
+        self.group_name = name
+        self.group_id: int | None = None
+        self.invite_code: str | None = None
         self.users: dict[str, dict] = {}
 
-    def join(self, name: str) -> dict:
-        body = self.client.post(f"/groups/{self.invite_code}/join", json={"name": name}).json()
-        self.users[name] = body
-        return body
+    def join(self, name: str, email: str | None = None) -> dict:
+        """Register (+ verify + log in) a brand-new member, then either found the
+        club (first call) or join it by invite code (every call after)."""
+        email = email or f"{name.lower().replace(' ', '.')}@example.com"
+        password = "correct horse battery staple"  # >= 8 chars; every member's is the same, nothing checks it
+
+        r = self.client.post("/auth/register", json={"email": email, "password": password, "name": name})
+        assert r.status_code == 201, r.text
+
+        # Verify through the real endpoint, with the real token the register route
+        # minted - read straight out of the database rather than "the email that
+        # was sent" (Resend isn't configured in tests; see app/services/email.py,
+        # which logs instead of sending when it isn't - this reads the same row
+        # that email would have linked to). test_auth.py separately exercises the
+        # full register/verify/resend flow as behaviour in its own right; this is
+        # just the fastest correct way to get a *verified* member for every other
+        # test file's fixtures.
+        token = read_verification_token(self._engine, email)
+        v = self.client.post("/auth/verify-email", json={"token": token})
+        assert v.status_code == 200, v.text
+
+        login = self.client.post("/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 200, login.text
+        access_token = login.cookies.get("access_token")
+        assert access_token, "login did not set an access_token cookie"
+        # self.client is shared across every member this Club ever joins; without
+        # this, its cookie jar would keep drifting to "whichever member logged in
+        # most recently" and silently identify that member on any request a test
+        # forgot to pass explicit headers=... to, masking exactly the kind of
+        # ownership bug this test suite exists to catch. Every real request in
+        # every test file already passes headers=club.h(name) explicitly, so nothing
+        # is meant to rely on the jar - this just makes sure nothing accidentally can.
+        self.client.cookies.clear()
+
+        user_id = login.json()["id"]
+        self.users[name] = {"user_id": user_id, "email": email, "access_token": access_token}
+        headers = self.h(name)
+
+        if self.group_id is None:
+            group = self.client.post("/groups", json={"name": self.group_name}, headers=headers).json()
+            self.group_id = group["id"]
+            self.invite_code = group["invite_code"]
+        else:
+            joined = self.client.post(f"/groups/{self.invite_code}/join", headers=headers)
+            assert joined.status_code == 200, joined.text
+
+        return {"user_id": user_id, "name": name, "email": email}
 
     def h(self, name: str) -> dict:
-        """Auth headers for a member who has joined."""
-        return {"X-User-Id": str(self.users[name]["user_id"])}
+        """Auth headers for a member who has joined - a raw Cookie header, not the
+        shared client's own jar (see join()'s note on why), so any number of
+        members can act independently through the one shared `self.client` within
+        a single test, the same ergonomics club.h(name) always had."""
+        return {"Cookie": f"access_token={self.users[name]['access_token']}"}
 
     def book(self, name: str, title: str = "Dune", pages: int | None = 400, ol_id=None) -> dict:
         payload = {"title": title, "author": "Frank Herbert", "total_pages": pages}
@@ -114,20 +231,21 @@ class Club:
 
 
 @pytest.fixture
-def club(client) -> Club:
+def club(client, engine) -> Club:
     """A group with two members, Ann and Ben, already joined."""
-    c = Club(client)
+    c = Club(client, engine)
     c.join("Ann")
     c.join("Ben")
     return c
 
 
 def _override_settings(**overrides):
-    """Shared machinery for the two fixtures below: force a specific Settings
-    instance for the duration of one test, regardless of what's actually in
-    backend/.env (a developer's real .env may well have real Cloudinary
-    credentials in it - tests should never depend on that either way)."""
-    test_settings = Settings(**overrides)
+    """Shared machinery for the fixtures below: force a specific Settings instance
+    for the duration of one test, still starting from _test_settings' safe
+    (no-real-credentials) defaults rather than a bare `Settings(**overrides)`,
+    which would let anything these overrides don't mention fall through to
+    backend/.env again."""
+    test_settings = _test_settings(**overrides)
     app.dependency_overrides[get_settings] = lambda: test_settings
     yield test_settings
     # `client` fixture still runs first/tears down last around this, hence
@@ -151,4 +269,6 @@ def cloudinary_unconfigured(client):
     for tests of that fallback - needed because a real .env (like a developer's
     own, with a real Cloudinary account wired up for manual testing) would
     otherwise make those tests fail for an environment-specific reason."""
-    yield from _override_settings(cloudinary_cloud_name="", cloudinary_api_key="", cloudinary_api_secret="")
+    yield from _override_settings(
+        cloudinary_cloud_name="", cloudinary_api_key="", cloudinary_api_secret=""
+    )

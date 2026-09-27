@@ -109,10 +109,10 @@ def test_reveal_returns_full_text_of_a_gated_comment(club):
     assert club.client.get("/comments/9999", headers=club.h("Ben")).status_code == 404
 
 
-def test_comments_are_private_to_the_group(club):
+def test_comments_are_private_to_the_group(club, engine):
     pid = _setup(club)
     posted = _post(club, "Ann", pid, "private")
-    other = Club(club.client, "Other")
+    other = Club(club.client, engine, "Other")
     other.join("Outsider")
     h = other.h("Outsider")
     assert club.client.get(f"/picks/{pid}/comments", headers=h).status_code == 403

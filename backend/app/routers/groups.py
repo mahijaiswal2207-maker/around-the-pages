@@ -1,15 +1,18 @@
-"""Groups and the password-less join flow. See app/deps.py for why there is no auth."""
+"""Groups: creating one, joining one by invite code, and listing which ones the
+signed-in caller belongs to. See app/deps.py for how "signed in" is established.
+"""
 
 import secrets
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
-from app.deps import DB, MemberGroup
-from app.models import Group, GroupMember, User
-from app.schemas.group import GroupCreate, GroupOut, JoinRequest, JoinResponse, MemberOut
+from app.deps import DB, CurrentUser, MemberGroup
+from app.models import Group, GroupMember
+from app.schemas.group import GroupCreate, GroupOut, MemberOut
 
 router = APIRouter(prefix="/groups", tags=["groups"])
 
@@ -37,18 +40,18 @@ _NAME_TAKEN = "This group name is already taken, please choose another"
 
 
 @router.post("", response_model=GroupOut, status_code=status.HTTP_201_CREATED)
-def create_group(body: GroupCreate, db: DB) -> Group:
-    """Create a group with a freshly generated invite code.
-
-    Deliberately unauthenticated: there are no users yet at this point. The creator
-    then joins their own group through the normal join route like everyone else.
+def create_group(body: GroupCreate, user: CurrentUser, db: DB) -> Group:
+    """Create a group with a freshly generated invite code, and add the caller as
+    its first member in the same request. Requires being signed in (unlike the old
+    passwordless version of this route): by the time anyone reaches this screen in
+    the new flow they already registered and verified a real account, so there's
+    no "create it anonymously, then join it like everyone else" two-step anymore -
+    we already know exactly who's creating it.
 
     Group names are unique, case-insensitively: this friendly pre-check catches the
     common case, and the database's own `uq_groups_name_lower` index (see
     app/models.py) is the race-proof backstop if two people submit the same name at
-    the same moment. Names being unique is also what makes the "forgot invite code"
-    lookup below safe: without it, looking a group up by name could return the wrong
-    one, or several.
+    the same moment.
     """
     exists = db.scalar(select(Group.id).where(func.lower(Group.name) == body.name.lower()))
     if exists is not None:
@@ -57,103 +60,70 @@ def create_group(body: GroupCreate, db: DB) -> Group:
     group = Group(name=body.name, invite_code=_generate_invite_code(db))
     db.add(group)
     try:
-        db.commit()
+        db.flush()  # assigns group.id, and surfaces a name collision before we add a member
     except IntegrityError as exc:
         db.rollback()
         if "uq_groups_name_lower" in str(exc.orig):
             raise HTTPException(status.HTTP_409_CONFLICT, _NAME_TAKEN) from exc
         raise
+    db.add(GroupMember(group_id=group.id, user_id=user.id))
+    db.commit()
     return group
 
 
-_NO_MATCH = "No matching member found. Check the group name and your name, then try again."
-
-
-# Declared before "/{invite_code}" so "lookup" is never parsed as an invite code.
-@router.get("/lookup", response_model=GroupOut)
-def lookup_invite_code(
-    db: DB,
-    group_name: str = Query(min_length=1, max_length=120),
-    member_name: str = Query(min_length=1, max_length=80),
-) -> Group:
-    """"Forgot your invite code?" recovery: group name + your name -> the group (and
-    its invite_code, which is what the join screen actually wants).
-
-    Matching the group by name exactly (case-insensitively) only became safe once
-    group names were made unique (see the 0002 migration and create_group above);
-    before that, two groups could share a name and this could return the wrong one.
-
-    Both failure cases - no such group, or that name isn't a member of it - return
-    the same generic message. Distinguishing them would let someone probe which
-    group names exist by trying member names against them.
+# Declared before "/{invite_code}" so "mine" is never parsed as an invite code.
+@router.get("/mine", response_model=list[GroupOut])
+def list_my_groups(user: CurrentUser, db: DB) -> list[Group]:
+    """Every group the caller belongs to, most-recently-joined first. This is what
+    replaced the old "forgot your invite code?" name-lookup (see git history /
+    docs/BUILD_NOTES.md): a signed-in user doesn't need to remember a club name or
+    guess at capitalization to find their invite code anymore, they can just list
+    every club they're actually in. It's also what the post-login frontend gate
+    checks to decide whether to show a "join a club" screen, skip straight to a
+    solo club's Dashboard, or offer a switcher.
     """
-    group = db.scalar(select(Group).where(func.lower(Group.name) == group_name.strip().lower()))
-    is_member = group is not None and db.scalar(
-        select(GroupMember.user_id)
-        .join(User, User.id == GroupMember.user_id)
-        .where(GroupMember.group_id == group.id, func.lower(User.name) == member_name.strip().lower())
-    ) is not None
-
-    if not is_member:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, _NO_MATCH)
-    return group
+    return list(
+        db.scalars(
+            select(Group)
+            .join(GroupMember, GroupMember.group_id == Group.id)
+            .where(GroupMember.user_id == user.id)
+            .order_by(GroupMember.joined_at.desc())
+        )
+    )
 
 
 @router.get("/{invite_code}", response_model=GroupOut)
-def get_group_by_invite_code(invite_code: str, db: DB) -> Group:
-    """Look up a group by its invite code (lets the join screen show "Join <name>?")."""
+def get_group_by_invite_code(invite_code: str, user: CurrentUser, db: DB) -> Group:
+    """Look up a group by its invite code (lets the join screen show "Join <name>?"
+    before committing). Requires *some* signed-in caller, not membership of this
+    particular group - same reasoning app/routers/books.py's router-level
+    dependency uses for its shared catalogue data: the whole point is finding out
+    about a group you might not be in yet.
+    """
     group = db.scalar(select(Group).where(Group.invite_code == _normalise_code(invite_code)))
     if group is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No group with that invite code")
     return group
 
 
-@router.post("/{invite_code}/join", response_model=JoinResponse)
-def join_group(invite_code: str, body: JoinRequest, db: DB) -> JoinResponse:
-    """Join a group by invite code + display name. No password.
+@router.post("/{invite_code}/join", response_model=GroupOut)
+def join_group(invite_code: str, user: CurrentUser, db: DB) -> Group:
+    """Join a group by invite code, linking the caller's real account to it.
 
-    - New name in this group  -> create a User + GroupMember, return the new user_id.
-    - Name already in group   -> return that *existing* user_id instead of a duplicate.
-
-    The second case is what lets someone get back in from a new phone or after
-    clearing their browser storage: they just type the same name again. The cost
-    is that anyone holding the invite code can "become" any existing member by
-    typing their name. That's the deliberate no-auth trade-off described in
-    app/deps.py; it is acceptable for a private club, not for a public app.
+    Idempotent: already a member -> this just returns the group, no error/no
+    duplicate row (`ON CONFLICT DO NOTHING` on GroupMember's composite primary
+    key - the same "let the database's own constraint make a repeat a harmless
+    no-op" pattern routers/nominations.py's cast_vote already uses for a repeat
+    vote). That means opening the same invite link twice, or a double-click,
+    never needs special-casing on the frontend.
     """
-    # FOR UPDATE locks the group row for this transaction, so two simultaneous joins
-    # with the same name serialise and the second one finds the first's user
-    # (there is no DB-level unique constraint on name-within-group to catch it).
-    group = db.scalar(
-        select(Group)
-        .where(Group.invite_code == _normalise_code(invite_code))
-        .with_for_update()
-    )
+    group = db.scalar(select(Group).where(Group.invite_code == _normalise_code(invite_code)))
     if group is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No group with that invite code")
 
-    existing = db.scalar(
-        select(User)
-        .join(GroupMember, GroupMember.user_id == User.id)
-        .where(GroupMember.group_id == group.id, func.lower(User.name) == body.name.lower())
-    )
-    rejoined = existing is not None
-    user = existing
-    if user is None:
-        user = User(name=body.name)
-        db.add(user)
-        db.flush()  # assigns user.id
-        db.add(GroupMember(group_id=group.id, user_id=user.id))
+    db.execute(pg_insert(GroupMember).values(group_id=group.id, user_id=user.id).on_conflict_do_nothing())
     db.commit()
-
-    return JoinResponse(
-        user_id=user.id,
-        group_id=group.id,
-        name=user.name,
-        group_name=group.name,
-        invite_code=group.invite_code,
-        rejoined=rejoined,
-    )
+    return group
 
 
 @router.get("/{group_id}/members", response_model=list[MemberOut])

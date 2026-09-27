@@ -4,7 +4,15 @@ SQLAlchemy~=2.0.54
 psycopg[binary]~=3.3
 alembic~=1.20
 pydantic-settings~=2.15
+email-validator~=2.2
 httpx~=0.28
+passlib[bcrypt]~=1.7
+# Pinned: passlib 1.7.4's bcrypt backend detection reads bcrypt.__about__.__version__,
+# which bcrypt 4.1+ removed - passlib then raises before it ever hashes anything.
+# Verified empirically (see docs/BUILD_NOTES.md) that 4.0.1 is the newest bcrypt that
+# still has it; unpin once passlib ships a fix (https://github.com/pyca/bcrypt/issues/684).
+bcrypt==4.0.1
+PyJWT~=2.10
 
 # Dev / test only
 pytest~=9.1

@@ -1,55 +1,66 @@
 """Shared FastAPI dependencies: database session, "who is calling", and
 "are they allowed to touch this group's data".
 
-WHY THERE IS NO REAL AUTHENTICATION
------------------------------------
-This app is for a small group of friends, so it uses a deliberately lightweight
-"join flow" instead of accounts and passwords:
+HOW IDENTITY WORKS
+-------------------
+Real accounts, real passwords - see app/routers/auth.py for the full flow
+(register -> verify email -> log in). The short version, for what matters here:
 
-  1. Someone shares the group's invite code.
-  2. A friend enters the code plus a display name (POST /groups/{code}/join).
-  3. The server creates a User, adds them to the group, and returns user_id.
-  4. The browser keeps user_id in localStorage and sends it on every request in
-     the `X-User-Id` header.
+  1. POST /auth/login checks email+password and, if the account is verified,
+     issues a JWT and sets it as an httpOnly, Secure cookie (never returned in the
+     JSON body - client-side JS never touches the token itself).
+  2. The browser's cookie jar sends that cookie back automatically on every
+     request to this API (same-site; see cookie_samesite in config.py for what
+     that means and when it'd need to change).
+  3. get_current_user below reads the cookie, verifies the JWT's signature and
+     expiry (app/security.py), and loads the User it names.
 
-The invite code acts as the shared secret for *getting in*; after that, the
-user_id is simply an identity claim. Consequences worth knowing:
+Every route that needs to know "who is this" depends on CurrentUser (or one of
+the Member* dependencies below, which also check group membership) - never on
+anything the client claims about itself in a request body or query param. That
+was already true before this file read a header instead of a cookie; only the
+mechanism of *how* identity is established changed, not the rule that every
+other router in this app is written against.
 
-  * Anyone who learns another member's numeric user_id can act as them. That is
-    an accepted trade-off for a private club with no sensitive data, and it is
-    the thing to replace (with sessions/JWTs/OAuth) if the app ever needs to be
-    safe against untrusted users.
-  * Everything below is still *scoped*: a caller can only read or write data for
-    groups they are a member of, so knowing one group's invite code never exposes
-    another group's data.
-
-Every route that touches group data goes through these dependencies, so the
-"is this person in this group?" rule lives in exactly one place.
+Group data is still *scoped* on top of that: a caller can only read or write
+data for groups they are actually a GroupMember of, checked fresh on every
+request in ensure_member below - being logged in proves who you are, not which
+clubs you're allowed to see.
 """
 
 from typing import Annotated
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Cookie, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import Settings, get_settings
 from app.database import get_db
 from app.models import BookPick, Group, GroupMember, MemberProgress, Nomination, User
+from app.security import ACCESS_TOKEN_COOKIE, InvalidToken, decode_access_token
 
 DB = Annotated[Session, Depends(get_db)]
 
 
 def get_current_user(
     db: DB,
-    x_user_id: Annotated[int | None, Header()] = None,
+    settings: Annotated[Settings, Depends(get_settings)],
+    access_token: Annotated[str | None, Cookie()] = None,
 ) -> User:
-    """Resolve the caller from the X-User-Id header (see module docstring)."""
-    if x_user_id is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing X-User-Id header")
-    user = db.get(User, x_user_id)
+    """Resolve the caller from the access-token cookie (see module docstring)."""
+    if access_token is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not signed in")
+    try:
+        user_id = decode_access_token(access_token, settings)
+    except InvalidToken:
+        # Covers "expired", "tampered with", and "signed with an old JWT_SECRET" -
+        # the client's response is the same either way: sign in again.
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Your session has expired. Please sign in again.")
+    user = db.get(User, user_id)
     if user is None:
-        # The client should treat this as "your saved identity is stale: re-join".
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Unknown user")
+        # The account this token named no longer exists. Same client-side handling
+        # as an expired token - sign in again - so no need to distinguish it.
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Your session has expired. Please sign in again.")
     return user
 
 

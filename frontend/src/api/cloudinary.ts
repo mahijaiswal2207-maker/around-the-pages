@@ -1,11 +1,12 @@
 import type { UploadSignature } from './types'
 
 // A different host than our own backend, a different body shape (multipart form
-// data, not JSON), no X-User-Id - this genuinely isn't the same kind of request
-// api/client.ts's `api()` wrapper is built for, so it gets its own small client
-// here rather than being forced through that one. Mirrors how the backend keeps
-// its own external-API client (Open Library) in app/services/, separate from its
-// own route handlers.
+// data, not JSON), and deliberately no `credentials: 'include'` - our own auth
+// cookie has no business going to Cloudinary, only to our own API - this
+// genuinely isn't the same kind of request api/client.ts's `api()` wrapper is
+// built for, so it gets its own small client here rather than being forced
+// through that one. Mirrors how the backend keeps its own external-API client
+// (Open Library) in app/services/, separate from its own route handlers.
 
 export class CloudinaryUploadError extends Error {}
 

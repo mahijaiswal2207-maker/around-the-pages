@@ -82,9 +82,9 @@ def test_ballot_sorted_by_votes_then_nomination_order(club):
     assert [n["id"] for n in _ballot(club, "Ann")] == [c, b, a]
 
 
-def test_cannot_vote_across_groups(club):
+def test_cannot_vote_across_groups(club, engine):
     nid = _nominate(club, "Ann", club.book("Ann")["id"]).json()["id"]
-    other = Club(club.client, "Other")
+    other = Club(club.client, engine, "Other")
     other.join("Outsider")
     assert _vote(other, "Outsider", nid).status_code == 403
     assert club.client.get(

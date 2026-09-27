@@ -1,35 +1,72 @@
 import { useState } from 'react'
-import { useMembers } from '../api/hooks'
+import { Link } from 'react-router-dom'
+import { useMembers, useMyGroups } from '../api/hooks'
 import { Avatar } from '../components/Avatar'
 import { ErrorNote, PageHeading, Spinner } from '../components/ui'
 import { formatDate } from '../format'
+import { useActiveGroupContext } from '../useActiveGroup'
 import { useRequiredSession } from '../useSession'
-import { btnPrimary, cardClass } from '../styles'
+import { btnPrimary, btnSecondary, cardClass, cardLift } from '../styles'
 
 /**
- * Group settings / "invite" page. Read-only: there's nothing to edit here yet
- * (renaming a group, removing a member, ...), just the two things people actually
- * come looking for - "what's our invite code again?" and "who's already in?".
+ * Account/club settings. Three things people come looking for: which clubs
+ * they're in (a signed-in account can belong to several - see GET
+ * /groups/mine), the active one's invite code, and who else is in it.
  *
- * Reachable only via the signed-in nav (Layout, behind RequireSession), so there's
- * no separate membership check here: getting this far already proves you're a
- * member of *some* group, and useRequiredSession supplies which one.
+ * Reachable only via the signed-in nav (Layout, behind RequireAuth +
+ * RequireGroup), so there's no separate membership check here: getting this
+ * far already proves the caller is signed in and has an active club, and
+ * useRequiredSession supplies which one.
  */
 export default function Settings() {
   const session = useRequiredSession()
   const members = useMembers(session.groupId)
+  const groups = useMyGroups()
+  const { setActiveGroup } = useActiveGroupContext()
 
   return (
     <>
       <PageHeading title="Settings" />
       <div className="space-y-6">
+        {groups.data && groups.data.length > 1 && (
+          <section aria-labelledby="clubs-heading" className={cardClass}>
+            <h2 id="clubs-heading" className="font-serif text-xl font-semibold">
+              Your clubs
+            </h2>
+            <ul className="mt-4 space-y-2">
+              {groups.data.map((g) => (
+                <li key={g.id} className={`${cardClass} ${cardLift} flex items-center justify-between gap-3 !p-3`}>
+                  <p className="min-w-0 truncate font-medium">{g.name}</p>
+                  {g.id === session.groupId ? (
+                    <span className="shrink-0 rounded-full bg-forest-100 px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-forest-800">
+                      Viewing
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setActiveGroup({ groupId: g.id, groupName: g.name, inviteCode: g.invite_code })}
+                      className={`${btnSecondary} shrink-0 !px-3 !py-1.5`}
+                    >
+                      Switch to this club
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         <section className={cardClass}>
           <h2 className="font-serif text-xl font-semibold">{session.groupName}</h2>
           <p className="mt-1 text-sm text-ink-600">
-            Share this code with friends so they can join your book club. It also works on the join screen's
-            "Forgot your invite code?" link if anyone loses it.
+            Share this code with friends so they can join your book club.
           </p>
           <InviteCode code={session.inviteCode} />
+          <p className="mt-4 text-sm">
+            <Link to="/join-club" className="font-semibold text-burgundy-800 underline underline-offset-2 hover:text-burgundy-900">
+              Join or start another club
+            </Link>
+          </p>
         </section>
 
         <section aria-labelledby="members-heading" className={cardClass}>

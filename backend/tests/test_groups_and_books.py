@@ -5,123 +5,152 @@ import httpx
 
 from app.schemas.book import BookCandidate
 from app.services import open_library
-from tests.conftest import Club
+from tests.conftest import Club, read_verification_token
 
 
-def test_create_group_generates_invite_code(client):
-    r = client.post("/groups", json={"name": "  Page   Turners "})
+def test_create_group_generates_invite_code_and_joins_the_creator(client, engine):
+    # POST /groups now requires being signed in - see routers/groups.py - and
+    # auto-joins the caller as the group's first member in the same request.
+    founder = Club(client, engine, "unused")  # only used to get one verified, logged-in member
+    founder.join("Ann")
+
+    r = client.post("/groups", json={"name": "  Page   Turners "}, headers=founder.h("Ann"))
     assert r.status_code == 201
     body = r.json()
     assert body["name"] == "Page Turners"  # whitespace trimmed/collapsed
     assert len(body["invite_code"]) == 8
 
-    codes = {client.post("/groups", json={"name": f"Club {i}"}).json()["invite_code"] for i in range(5)}
+    members = client.get(f"/groups/{body['id']}/members", headers=founder.h("Ann")).json()
+    assert [m["user"]["name"] for m in members] == ["Ann"]
+
+    codes = {
+        client.post("/groups", json={"name": f"Club {i}"}, headers=founder.h("Ann")).json()["invite_code"]
+        for i in range(5)
+    }
     assert len(codes) == 5
 
 
-def test_group_names_are_unique_case_insensitively(client):
-    first = client.post("/groups", json={"name": "Page Turners"})
+def test_create_group_requires_auth(client):
+    assert client.post("/groups", json={"name": "No Session"}).status_code == 401
+
+
+def test_group_names_are_unique_case_insensitively(client, engine):
+    founder = Club(client, engine, "unused")
+    founder.join("Ann")
+    h = founder.h("Ann")
+
+    first = client.post("/groups", json={"name": "Page Turners"}, headers=h)
     assert first.status_code == 201
 
     for variant in ["Page Turners", "PAGE TURNERS", "  page turners  "]:
-        dupe = client.post("/groups", json={"name": variant})
+        dupe = client.post("/groups", json={"name": variant}, headers=h)
         assert dupe.status_code == 409
         assert "already taken" in dupe.json()["detail"].lower()
 
     # Names only need to be unique from each other, not globally special.
-    assert client.post("/groups", json={"name": "Page Turners Two"}).status_code == 201
+    assert client.post("/groups", json={"name": "Page Turners Two"}, headers=h).status_code == 201
 
 
-def test_lookup_by_invite_code_is_case_insensitive(client):
-    group = client.post("/groups", json={"name": "Club"}).json()
-    r = client.get(f"/groups/{group['invite_code'].lower()}")
-    assert r.status_code == 200 and r.json()["id"] == group["id"]
-    assert client.get("/groups/NOPE1234").status_code == 404
-
-
-# --- "forgot invite code" recovery ------------------------------------------
-
-
-def test_forgot_code_lookup_finds_invite_code(client):
-    club = Club(client, "Page Turners")
+def test_lookup_by_invite_code_is_case_insensitive(client, engine):
+    club = Club(client, engine, "Club")
     club.join("Ann")
+    r = client.get(f"/groups/{club.invite_code.lower()}", headers=club.h("Ann"))
+    assert r.status_code == 200 and r.json()["id"] == club.group_id
+    assert client.get("/groups/NOPE1234", headers=club.h("Ann")).status_code == 404
 
-    r = club.client.get("/groups/lookup", params={"group_name": "page turners", "member_name": "ANN"})
+
+def test_lookup_by_invite_code_requires_auth(client):
+    assert client.get("/groups/NOPE1234").status_code == 401
+
+
+def test_join_by_invite_code_links_the_real_account(client, engine):
+    club = Club(client, engine)
+    club.join("Ann")
+    outsider = Club(client, engine, "unused")
+    ben = outsider.join("Ben")  # registers/verifies/logs in Ben, joins no group yet
+
+    r = client.post(f"/groups/{club.invite_code}/join", headers=outsider.h("Ben"))
     assert r.status_code == 200
-    assert r.json()["invite_code"] == club.invite_code
-    assert r.json()["name"] == "Page Turners"
-
-
-def test_forgot_code_lookup_rejects_unknown_group_or_member_identically(client):
-    club = Club(client, "Page Turners")
-    club.join("Ann")
-
-    no_group = club.client.get("/groups/lookup", params={"group_name": "Nope", "member_name": "Ann"})
-    no_member = club.client.get(
-        "/groups/lookup", params={"group_name": "Page Turners", "member_name": "Nobody"}
-    )
-    assert no_group.status_code == no_member.status_code == 404
-    # Same message either way, so a guess can't be used to probe which groups exist.
-    assert no_group.json()["detail"] == no_member.json()["detail"]
-
-
-def test_forgot_code_lookup_does_not_leak_across_groups(client):
-    a = Club(client, "Club A")
-    a.join("Ann")
-    b = Club(client, "Club B")
-    b.join("Ben")
-
-    # Ann is not a member of Club B.
-    r = a.client.get("/groups/lookup", params={"group_name": "Club B", "member_name": "Ann"})
-    assert r.status_code == 404
-
-
-def test_forgot_code_lookup_requires_query_params(client):
-    assert client.get("/groups/lookup").status_code == 422
-    assert client.get("/groups/lookup", params={"group_name": "X"}).status_code == 422
-
-
-def test_join_creates_user_and_returns_ids(client):
-    club = Club(client)
-    body = club.join("Ann")
-    assert body["group_id"] == club.group_id
-    assert body["rejoined"] is False
-    assert body["user_id"] > 0
-
-
-def test_join_with_existing_name_returns_same_user(client):
-    club = Club(client)
-    first = club.join("Ann")
-    again = club.client.post(f"/groups/{club.invite_code}/join", json={"name": " ann "}).json()
-    assert again["user_id"] == first["user_id"]
-    assert again["rejoined"] is True
+    assert r.json()["id"] == club.group_id
 
     members = client.get(f"/groups/{club.group_id}/members", headers=club.h("Ann")).json()
-    assert len(members) == 1
+    assert {m["user"]["name"] for m in members} == {"Ann", "Ben"}
+    assert any(m["user"]["id"] == ben["user_id"] for m in members)
 
 
-def test_same_name_in_different_groups_are_different_users(client):
-    a, b = Club(client, "A"), Club(client, "B")
-    assert a.join("Sam")["user_id"] != b.join("Sam")["user_id"]
+def test_join_by_invite_code_is_idempotent(client, engine):
+    club = Club(client, engine)
+    club.join("Ann")
+    outsider = Club(client, engine, "unused")
+    outsider.join("Ben")
+
+    first = client.post(f"/groups/{club.invite_code}/join", headers=outsider.h("Ben"))
+    second = client.post(f"/groups/{club.invite_code}/join", headers=outsider.h("Ben"))
+    assert first.status_code == second.status_code == 200
+
+    members = client.get(f"/groups/{club.group_id}/members", headers=club.h("Ann")).json()
+    assert [m["user"]["name"] for m in members].count("Ben") == 1  # no duplicate row
 
 
-def test_join_with_bad_code_or_blank_name(client):
-    assert client.post("/groups/NOPE1234/join", json={"name": "Ann"}).status_code == 404
-    club = Club(client)
-    assert client.post(f"/groups/{club.invite_code}/join", json={"name": "   "}).status_code == 422
+def test_join_with_bad_code_or_no_auth(client, engine):
+    club = Club(client, engine, "unused")
+    club.join("Ann")
+    assert client.post("/groups/NOPE1234/join", headers=club.h("Ann")).status_code == 404
+    assert client.post(f"/groups/{club.invite_code}/join").status_code == 401  # no session
 
 
-def test_members_list_and_access_control(club, client):
+# --- GET /groups/mine --------------------------------------------------------
+
+
+def test_my_groups_lists_every_group_the_caller_belongs_to(client, engine):
+    a = Club(client, engine, "Club A")
+    a.join("Ann")
+    b = Club(client, engine, "Club B")
+    b.join("Ben")
+
+    # Ann joins Club B too, so she's now in two groups; Ben stays in just one.
+    client.post(f"/groups/{b.invite_code}/join", headers=a.h("Ann"))
+
+    ann_groups = client.get("/groups/mine", headers=a.h("Ann")).json()
+    assert {g["name"] for g in ann_groups} == {"Club A", b.group_name}
+
+    ben_groups = client.get("/groups/mine", headers=b.h("Ben")).json()
+    assert [g["id"] for g in ben_groups] == [b.group_id]
+
+
+def test_my_groups_is_empty_for_a_brand_new_account(client, engine):
+    # Club.join() always creates or joins a group as part of setting up a member,
+    # so getting a genuinely groupless-but-signed-in account means doing
+    # register -> verify -> log in by hand here instead, stopping short of ever
+    # calling a /groups route.
+    email, password = "fresh@example.com", "correct horse battery staple"
+    assert client.post("/auth/register", json={"email": email, "password": password, "name": "Fresh"}).status_code == 201
+    token = read_verification_token(engine, email)
+    assert client.post("/auth/verify-email", json={"token": token}).status_code == 200
+    login = client.post("/auth/login", json={"email": email, "password": password})
+    assert login.status_code == 200
+    client.cookies.clear()  # same reasoning as Club.join(): don't let this leak into the shared jar
+
+    r = client.get("/groups/mine", headers={"Cookie": f"access_token={login.cookies.get('access_token')}"})
+    assert r.status_code == 200
+    assert r.json() == []
+
+
+def test_my_groups_requires_auth(client):
+    assert client.get("/groups/mine").status_code == 401
+
+
+def test_members_list_and_access_control(club, client, engine):
     members = client.get(f"/groups/{club.group_id}/members", headers=club.h("Ann")).json()
     assert [m["user"]["name"] for m in members] == ["Ann", "Ben"]
 
-    assert client.get(f"/groups/{club.group_id}/members").status_code == 401  # no header
+    assert client.get(f"/groups/{club.group_id}/members").status_code == 401  # no session
     assert (
-        client.get(f"/groups/{club.group_id}/members", headers={"X-User-Id": "99999"}).status_code
+        client.get(f"/groups/{club.group_id}/members", headers={"Cookie": "access_token=not-a-real-jwt"}).status_code
         == 401
-    )  # unknown user
+    )  # garbage token
 
-    other = Club(client, "Other")
+    other = Club(client, engine, "Other")
     other.join("Outsider")
     r = client.get(f"/groups/{club.group_id}/members", headers=other.h("Outsider"))
     assert r.status_code == 403  # real user, wrong group

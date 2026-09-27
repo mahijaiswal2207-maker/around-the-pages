@@ -33,12 +33,52 @@ class PickStatus(enum.StrEnum):
 
 
 class User(Base):
+    """A real account: email + password, not just a display name (see
+    app/routers/auth.py). `name` is still just a display name - it's what shows up
+    on progress cards, comments, highlights - but it no longer *is* someone's
+    identity the way it did before this table had an email/password at all.
+    """
+
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
+    hashed_password: Mapped[str] = mapped_column(String(255))
     name: Mapped[str] = mapped_column(String(80))
-    # Nothing in the join flow sets this yet; the frontend falls back to initials.
+    # Nothing sets this yet; the frontend falls back to initials.
     avatar_url: Mapped[str | None] = mapped_column(String(500))
+    # Gates login (see routers/auth.py's login route) - an unverified account can't
+    # sign in yet, only ask for the verification email to be resent.
+    email_verified: Mapped[bool] = mapped_column(default=False, server_default="false")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EmailVerificationToken(Base):
+    """A one-time link's token, minted by POST /auth/register or
+    /auth/resend-verification and consumed by POST /auth/verify-email."""
+
+    __tablename__ = "email_verification_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PasswordResetToken(Base):
+    """Same shape as EmailVerificationToken, kept as its own table (rather than one
+    shared "tokens" table with a `purpose` column) so each kind's lifetime and the
+    route that consumes it stay simple to read and to query - one WHERE clause
+    each, no "and purpose = ..." on every lookup."""
+
+    __tablename__ = "password_reset_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Group(Base):

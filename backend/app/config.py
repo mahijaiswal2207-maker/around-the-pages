@@ -34,6 +34,43 @@ class Settings(BaseSettings):
     def cloudinary_configured(self) -> bool:
         return bool(self.cloudinary_cloud_name and self.cloudinary_api_key and self.cloudinary_api_secret)
 
+    # --- Auth (see app/security.py, app/routers/auth.py) -------------------------
+
+    # Signs every JWT. This default is fine for a laptop - there's nothing to
+    # protect on a machine only you can reach - but it is NOT fine in production:
+    # anyone who knows it can forge a valid session cookie for any user id. Set a
+    # real one (e.g. `openssl rand -hex 32`) before deploying. At least 32 bytes,
+    # or PyJWT prints a loud "InsecureKeyLengthWarning" on every login.
+    secret_key: str = "dev-only-secret-change-me-before-deploying-anywhere-real"
+    jwt_expiry_days: int = 7
+
+    # The cookie's SameSite attribute. "lax" is correct as long as the frontend and
+    # backend are cookie-"same-site" - same registrable domain, e.g. localhost in
+    # dev, or app.example.com + api.example.com in production (subdomains of the
+    # same site). If they ever end up on genuinely different sites (different
+    # registrable domains, e.g. a frontend on Vercel and a backend on Render with
+    # unrelated domains), the browser will refuse to send a Lax cookie on those
+    # cross-site requests at all, and this needs to become "none" (which then also
+    # requires the cookie to be Secure, already always the case below). See the
+    # design-decisions writeup in README.md for the full reasoning.
+    cookie_samesite: str = "lax"
+
+    # Resend (https://resend.com) sends verification/password-reset emails. Left
+    # blank by default - see app/services/email.py, which logs the email instead of
+    # sending it when these aren't set, so registration/reset still work locally
+    # with no third-party account.
+    resend_api_key: str = ""
+    from_email: str = ""
+
+    @property
+    def resend_configured(self) -> bool:
+        return bool(self.resend_api_key and self.from_email)
+
+    # Where the frontend lives, for building links this backend emails out
+    # (verify-email, reset-password). Not the same thing as cors_origins, which is
+    # about which origins may *call* this API - this is "where does a human click".
+    frontend_url: str = "http://localhost:5173"
+
     @field_validator("database_url", "test_database_url")
     @classmethod
     def use_psycopg_driver(cls, url: str) -> str:

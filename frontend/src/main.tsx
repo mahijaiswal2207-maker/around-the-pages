@@ -4,8 +4,9 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { ApiError } from './api/client'
 import App from './App'
+import { AuthProvider } from './AuthProvider'
+import { GroupProvider } from './GroupProvider'
 import './index.css'
-import { SessionProvider } from './SessionProvider'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -28,9 +29,11 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <SessionProvider>
-          <App />
-        </SessionProvider>
+        <AuthProvider>
+          <GroupProvider>
+            <App />
+          </GroupProvider>
+        </AuthProvider>
       </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>,

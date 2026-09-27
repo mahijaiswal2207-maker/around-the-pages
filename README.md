@@ -5,7 +5,7 @@ A small web app for a book club, of any size, reading any number of books at onc
 - **Backend:** FastAPI, SQLAlchemy 2, Alembic, Postgres (`backend/`)
 - **Frontend:** React 19, Vite, TypeScript, Tailwind CSS 4, TanStack Query (`frontend/`)
 
-There are no accounts or passwords. Someone creates a club, gets an **invite code**, and friends join with the code plus a name. Lost the code? The join screen's "Forgot your invite code?" link looks it up from the club name and your name. See [How identity works](#how-identity-works-no-real-auth).
+Real accounts: email + password, with email verification and a "forgot password" flow. A signed-in account can belong to several clubs; joining one is an invite code, same as before, just tied to a real identity now instead of a display name typed into a join form. See [How identity works](#how-identity-works-real-accounts).
 
 ## Repository layout
 
@@ -17,16 +17,20 @@ backend/
     database.py        Engine, session, declarative Base
     models.py          SQLAlchemy models (the database shape)
     deps.py            Shared dependencies: "who is calling", "are they in this group"
+    security.py        Password hashing, JWTs, random tokens (registration/reset links)
     schemas/           Pydantic models (the API shape), one file per area
-    routers/           One router per area: groups, books, picks, progress, comments, nominations, highlights, uploads
-    services/          Open Library client, Cloudinary upload signing
+    routers/           One router per area: auth, groups, books, picks, progress, comments, nominations, highlights, uploads
+    services/          Open Library client, Cloudinary upload signing, Resend email sending
   alembic/             Migrations (env.py reads the app's settings)
   tests/               pytest suite (runs against a real Postgres)
 frontend/
   src/
     api/               fetch wrapper, TypeScript types, TanStack Query hooks
-    pages/             Join, Dashboard, Discussion, History, Vote, Settings
-    components/        Layout, route guard, and shared UI pieces
+    pages/             Register, Login, VerifyEmail, ForgotPassword, ResetPassword, JoinClub,
+                        Dashboard, Discussion, History, Vote, Settings
+    components/        Layout, route guards (RequireAuth, RequireGroup), and shared UI pieces
+    AuthProvider.tsx   "Am I signed in" - wraps GET /auth/me
+    GroupProvider.tsx  "Which club is active right now" - a per-browser preference
 ```
 
 ## Prerequisites
@@ -47,6 +51,11 @@ frontend/
 | `CORS_ORIGINS` | yes in production | `http://localhost:5173` | Comma-separated list of frontend origins allowed to call the API. |
 | `OPEN_LIBRARY_USER_AGENT` | recommended | generic string | Open Library asks clients to identify themselves. Put a contact address in. |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | for photo highlights | blank | From a (free) [Cloudinary](https://cloudinary.com/console) account. Highlight photo uploads (Dashboard/History) go straight from the browser to Cloudinary; left blank, `POST /uploads/signature` returns a clear 503 instead of the feature silently failing. Nothing else in the app needs these. |
+| `SECRET_KEY` | yes in production | a dev-only placeholder | Signs every session's JWT (see `app/security.py`). The placeholder is fine on a laptop only you can reach; generate a real one before deploying (`openssl rand -hex 32`) - anyone who has this value can forge a valid session cookie for any account. |
+| `JWT_EXPIRY_DAYS` | no | `7` | How long a signed-in session lasts before it has to sign in again. |
+| `COOKIE_SAMESITE` | no | `lax` | The session cookie's `SameSite` attribute. Correct as `lax` as long as the frontend and backend are cookie-"same-site" (same registrable domain); becomes `none` if they're ever on genuinely different domains - see [the cookie/CORS design notes](#cookies-cors-and-samesite) below. |
+| `RESEND_API_KEY`, `FROM_EMAIL` | for real emails | blank | From a (free) [Resend](https://resend.com) account. Sends verification and password-reset emails. Left blank, `app/services/email.py` logs the email (link included) instead of sending it, so the whole auth flow still works with zero third-party setup - see that file. |
+| `FRONTEND_URL` | recommended | `http://localhost:5173` | Where the frontend lives, for building the links this backend emails out (verify-email, reset-password). Not the same thing as `CORS_ORIGINS`, which is about which origins may *call* this API. |
 | `TEST_DATABASE_URL` | for tests only | `postgresql+psycopg://localhost:5432/book_club_test` | A **throwaway** database. The tests drop and recreate its tables. |
 
 **Frontend** (`frontend/.env`, copy from `frontend/.env.example`):
@@ -72,6 +81,10 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env          # then edit DATABASE_URL etc. if needed
+# .env.example leaves SECRET_KEY commented out; a safe dev-only default fills
+# in as long as it stays that way. For anything beyond your own laptop,
+# generate a real one and uncomment it in .env:
+python3 -c "import secrets; print(secrets.token_hex(32))"
 
 alembic upgrade head          # create the tables (see "Migrations" below)
 uvicorn app.main:app --reload # http://localhost:8000  (interactive docs at /docs)
@@ -90,7 +103,7 @@ npm run dev                   # http://localhost:5173
 
 ### 4. Use it
 
-Open the frontend, choose **Start a new club**, and enter a club name and your name. Your invite code appears at the top of every page (click it to copy). Friends open the same site, enter the code and their name, and they're in.
+Open the frontend and **create an account** (email + password + display name). Without `RESEND_API_KEY`/`FROM_EMAIL` set, the verification email isn't actually sent - it's logged to the backend's console instead, link included; copy that link into the browser to verify. Log in, then **start a new club**. Your invite code appears at the top of every page (click it to copy) and on the Settings page. Friends create their own accounts, verify the same way, and use the code to join.
 
 ## Migrations
 
@@ -116,11 +129,12 @@ The suite runs against real Postgres because the guarantees that matter (one vot
 
 ## API overview
 
-Interactive documentation is served at `/docs` when the backend is running. All routes except those marked *public* require an `X-User-Id` header (the frontend adds it automatically) and only expose data for groups the caller belongs to.
+Interactive documentation is served at `/docs` when the backend is running. All routes except those marked *public* require a valid session cookie (set by `POST /auth/login`; the browser sends it automatically) and only expose data for groups the caller belongs to.
 
 | Area | Routes |
 | --- | --- |
-| Groups | `POST /groups` (*public*), `GET /groups/lookup?group_name=&member_name=` (*public*, "forgot invite code"), `GET /groups/{invite_code}` (*public*), `POST /groups/{invite_code}/join` (*public*), `GET /groups/{group_id}/members` |
+| Auth | `POST /auth/register` (*public*), `POST /auth/verify-email` (*public*), `POST /auth/resend-verification` (*public*), `POST /auth/login` (*public*, sets the session cookie), `POST /auth/logout`, `GET /auth/me`, `POST /auth/forgot-password` (*public*), `POST /auth/reset-password` (*public*) |
+| Groups | `POST /groups` (creates and joins the caller as its first member), `GET /groups/mine` (every club the caller belongs to), `GET /groups/{invite_code}` (look up before joining), `POST /groups/{invite_code}/join` (idempotent), `GET /groups/{group_id}/members` |
 | Books | `GET /books/search?q=`, `GET /books/trending?limit=` (Open Library's "trending today", for the Vote page's default view), `POST /books`, `GET /books/{id}`, `PATCH /books/{id}` (fill in a missing page count; 409 if already set) |
 | Picks | `POST /groups/{group_id}/picks`, `GET /groups/{group_id}/picks?status=`, `GET /picks/{id}`, `PATCH /picks/{id}`, `DELETE /picks/{id}` (any member; cascades to its progress/comments/highlights) |
 | Progress | `GET /picks/{id}/progress`, `PUT /picks/{id}/progress`, `DELETE /picks/{id}/progress/me` (own only) |
@@ -132,11 +146,23 @@ Interactive documentation is served at `/docs` when the backend is running. All 
 
 ## Design decisions worth knowing
 
-### How identity works (no real auth)
+### How identity works (real accounts)
 
-Joining is `POST /groups/{invite_code}/join` with `{ "name": "..." }`. The server creates a user (or returns the existing one if that name is already in the group) and responds with `user_id` and `group_id`, which the browser keeps in `localStorage`. Every later request sends `X-User-Id`.
+Real accounts as of this round: email + password, with email verification and a password-reset flow. `POST /auth/register` creates an unverified account and emails (or, with no email provider configured, logs) a verification link; `POST /auth/login` checks the password and, only once the account is verified, sets an **httpOnly, Secure** session cookie carrying a signed JWT. The browser never touches the token itself - it just gets sent back automatically on every request to this API. `GET /auth/me` returns whoever that cookie names, and every other router derives "who is calling" the exact same way, through one shared dependency: `backend/app/deps.py`'s `get_current_user`. That was already true before this round (it read an `X-User-Id` header instead of a cookie) - only *how* identity is established changed; the rule that every route depends on that one function, never on anything a request body claims about itself, didn't.
 
-This is deliberately lightweight, and it has a real limitation: **anyone who knows the invite code can join as any existing member by typing their name**, and anyone who learns a user's numeric id can act as them. That is fine for a private club with nothing sensitive in it. It is *not* fine for a public app. Group scoping still holds (knowing one club's code never exposes another club's data). If you ever need real security, `backend/app/deps.py` is the single place identity is resolved: swap it for sessions, JWTs or OAuth and the routers don't change. The reasoning is written up at the top of that file.
+A signed-in account can belong to several clubs. Joining one is still `POST /groups/{invite_code}/join` - no body needed anymore, the account comes from the cookie - and it's idempotent: joining a club you're already in just returns it, no error. `GET /groups/mine` lists every club an account belongs to, which is what the frontend's post-login "choose your club" gate (`JoinClub.tsx`) uses to skip straight to a solo club's Dashboard, or offer a switcher for more than one. The previous round's password-less "forgot your invite code?" lookup (by club name + member name) is gone - `GET /groups/mine` makes it unnecessary, and it only ever existed to work around not having real accounts to list against in the first place.
+
+Backend routes that used to trust a client-sent identity (there weren't any that trusted a *body* field even in the password-less version - see the [ownership writeup](#editing-and-deleting-whose-identity-and-what-goes-with-it) below) needed zero changes beyond `get_current_user` itself: `MemberPick`/`MemberGroup`/`MemberNomination` and every router built on `CurrentUser` were already written against "whoever `get_current_user` resolves," so swapping what that function reads from - a header, then a cookie - is the entire migration for all of them.
+
+#### Cookies, CORS, and SameSite
+
+The frontend and backend are different *origins* even in local dev (`localhost:5173` vs `localhost:8000` - different ports), so three things all have to agree for the cookie to actually work:
+
+1. **The cookie's own flags** (`backend/app/routers/auth.py`'s `_set_auth_cookie`): `httponly` (JavaScript can never read it - the frontend doesn't need to, and an XSS bug shouldn't be able to steal a session by reading `document.cookie`), `secure` (never sent over plain HTTP), `samesite` (see below).
+2. **CORS, server side** (`backend/app/main.py`): `allow_credentials=True` on `CORSMiddleware`, and `allow_origins` naming the frontend's exact origin - a wildcard `"*"` is refused outright once credentials are allowed, which the browser wouldn't honour anyway.
+3. **The fetch call, client side** (`frontend/src/api/client.ts`): every request passes `credentials: "include"`, or the browser won't attach the cookie on the way out, or accept a new one on the way back, regardless of what the server sends.
+
+**`SameSite`** is the one most likely to need revisiting later, so it's a setting (`COOKIE_SAMESITE`, default `lax`), not a hardcoded value. The browser's notion of "site" for this purpose is the *registrable domain*, ignoring port and scheme - `localhost:5173` and `localhost:8000` are different *origins* but the same *site*, so a `Lax` cookie is sent on fetch requests between them just fine (`Lax` blocks cross-*site* requests, not merely cross-origin ones on the same site). The same holds in production as long as the frontend and backend share a registrable domain, e.g. `app.example.com` and `api.example.com` (both `example.com`). It stops holding the moment they end up on genuinely unrelated domains (say, a frontend on Vercel's own domain and a backend on Render's) - a real cross-*site* setup, where a browser refuses to send a `Lax` cookie on a fetch/XHR at all. At that point `COOKIE_SAMESITE` needs to become `none`, which in turn *requires* `Secure` (already always set here, and true `Secure`-over-`http://localhost` works today because of a browser-level exception treating `localhost` as a trustworthy origin - confirmed directly rather than assumed, see `docs/BUILD_NOTES.md`).
 
 ### Spoiler gating
 
@@ -148,13 +174,9 @@ A comment marked as a spoiler is hidden from a viewer when **the viewer's curren
 
 ### Group names are unique, and what that means for existing data
 
-`groups.name` is unique, case-insensitively (`Page Turners` and `page turners` collide), enforced by a functional index (`uq_groups_name_lower` on `lower(name)`), not just an application-level check — two people submitting the same name at the same moment still can't both succeed. This is also what makes the "forgot invite code" lookup safe: matching a group by name only returns the right group because there can only ever be one.
+`groups.name` is unique, case-insensitively (`Page Turners` and `page turners` collide), enforced by a functional index (`uq_groups_name_lower` on `lower(name)`), not just an application-level check — two people submitting the same name at the same moment still can't both succeed. That uniqueness originally existed to make a name-based "forgot your invite code?" lookup safe (removed this round - see [How identity works](#how-identity-works-real-accounts): `GET /groups/mine` replaced it, since a signed-in account can just list its own clubs directly). It's left in place anyway - two unrelated clubs sharing an exact name is still a confusing coincidence worth avoiding even without that original reason, and there was no request to remove it.
 
 Migration `0002` adds that index. If it's ever run against a database that already has duplicate group names, **it refuses to run**: it lists every conflicting group (id and name) in the error and makes no changes, rather than silently renaming, merging or deleting anyone's club. Resolve the conflicts by hand (rename one, or decide how to merge two real clubs, given the fan-out into their picks/comments/nominations) and re-run `alembic upgrade head`.
-
-### "Forgot your invite code?"
-
-`GET /groups/lookup?group_name=&member_name=` returns a group's invite code given its name and a member's name (case-insensitive exact match on both). It returns the *same* generic "no matching member found" error whether the group doesn't exist or that name simply isn't a member of it — distinguishing the two would let someone probe which club names are taken.
 
 ### Open Library: one fetch helper, two endpoints
 
@@ -167,7 +189,7 @@ Photos never pass through this backend. The flow is: `POST /uploads/signature` s
 Two things worth knowing:
 
 - `POST /picks/{id}/highlights` checks that `image_url` actually starts with `https://res.cloudinary.com/{our cloud name}/` before saving it. This isn't a hard security boundary (the column is still just a string), but it keeps the route from becoming "paste any external image URL into someone's highlights feed" - the whole point of signing uploads is that they went through *our* Cloudinary account.
-- Like every other write in this app, the uploader is always the caller (`X-User-Id`), never a client-supplied field - `HighlightCreate` has no `user_id` at all.
+- Like every other write in this app, the uploader is always the caller (`CurrentUser`, from the session cookie), never a client-supplied field - `HighlightCreate` has no `user_id` at all.
 
 ### A group can read several books at once; a book leaves once everyone's finished it
 
@@ -183,7 +205,7 @@ A pick moves itself from "current" to "past" - there's no group-wide "mark as fi
 
 ### Editing and deleting: whose identity, and what goes with it
 
-Every "my own X" route (`DELETE /picks/{id}/progress/me`, `DELETE /comments/{id}`, `DELETE /highlights/{id}`) scopes itself to the caller's own row using `user.id` from `CurrentUser` - the `X-User-Id`-header-backed dependency in `backend/app/deps.py` - and nothing else. There is no `user_id` field in any of their request bodies for a client to spoof; ownership is always looked up server-side (`comment.user_id != user.id`, same pattern `DELETE /highlights/{id}` already used), never trusted from what was sent. Every one of these routes has a test asserting a *different, real, authenticated* member gets `403` trying the same call, not just a happy-path test - see `backend/tests/test_edit_and_delete.py`.
+Every "my own X" route (`DELETE /picks/{id}/progress/me`, `DELETE /comments/{id}`, `DELETE /highlights/{id}`) scopes itself to the caller's own row using `user.id` from `CurrentUser` - the session-cookie-backed dependency in `backend/app/deps.py` - and nothing else. There is no `user_id` field in any of their request bodies for a client to spoof; ownership is always looked up server-side (`comment.user_id != user.id`, same pattern `DELETE /highlights/{id}` already used), never trusted from what was sent. Every one of these routes has a test asserting a *different, real, authenticated* member gets `403` trying the same call, not just a happy-path test - see `backend/tests/test_edit_and_delete.py`.
 
 Deleting a whole pick (`DELETE /picks/{id}`) and deleting a nomination (`DELETE /nominations/{id}`) are different: any member can call them, matching the app's existing no-ownership spirit (anyone can already promote a nomination or edit a pick's dates) - the frontend's confirmation dialog is the only thing standing between a click and the deletion, so it names the book and spells out what's being removed.
 
@@ -197,11 +219,12 @@ Either way, a deleted pick or nomination's highlights leave their underlying Clo
 ### Additions beyond the original spec
 
 - `POST /nominations/{id}/promote`: turns a nominated book into a current pick and removes it from the ballot, atomically. Without it, voting has no outcome.
-- A **Start a new club** option on the join screen, and a **Start reading** button (Vote page). Without them, the only way to get a club started or a book off the ballot would be calling the API by hand.
-- A **Settings** page (member-only, reachable from the nav): the group's name, its invite code with a copy button, and the member roster.
+- A **Start a new club** option on the post-login club picker, and a **Start reading** button (Vote page). Without them, the only way to get a club started or a book off the ballot would be calling the API by hand.
+- A **Settings** page (member-only, reachable from the nav): the group's name, its invite code with a copy button, the member roster, and (new this round) a switcher across every club the signed-in account belongs to.
 - `GET /books/trending`, so the Vote page's nominate section is never empty before anyone searches (above).
 - `Comment.author_page_at_post` (above), and a nullable `Book.total_pages`: Open Library often has no page count, so nominating never requires one - the nominate UI offers an optional field for it, and a member's progress shows "Page N · Total pages unknown" instead of a bar for a book without one.
-- The database itself enforces "one vote per user per nomination" (composite key), "a book can be on the ballot once", "group names are unique", and "a highlight's page number, if given, is positive" (all above).
+- The database itself enforces "one vote per user per nomination" (composite key), "a book can be on the ballot once", "group names are unique", "a highlight's page number, if given, is positive", and "one account per email" (all above).
+- A one-click **"Resend verification email"** button, inline wherever an unverified account would otherwise be stuck (a fresh registration, or a login attempt on one) - the task asked for the route; wiring a visible way to actually reach it from both places it's needed felt like part of shipping the feature, not an extra.
 
 ## Visual design: "cozy vintage library"
 
@@ -236,6 +259,9 @@ The project is laid out so hosting is a configuration exercise, and no host-spec
 - Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 - Run `alembic upgrade head` as a release/pre-deploy step, not at app start.
 - Set `DATABASE_URL` (the host's `postgres://...` URL works as-is), `CORS_ORIGINS` (your frontend's exact origin, with no trailing slash) and `OPEN_LIBRARY_USER_AGENT`.
+- Set a real `SECRET_KEY` (`openssl rand -hex 32`) - the dev-only placeholder in `app/config.py` is not safe once anyone but you can reach this server.
+- Set `RESEND_API_KEY`/`FROM_EMAIL` (a real Resend account) and `FRONTEND_URL` (the deployed frontend's origin) so verification/reset emails actually go out with working links, instead of only appearing in this server's own logs.
+- If the frontend and backend won't share a registrable domain (see [Cookies, CORS, and SameSite](#cookies-cors-and-samesite)), set `COOKIE_SAMESITE=none`.
 - `GET /health` is available for health checks.
 
 **Frontend (any static host)**
@@ -245,7 +271,9 @@ The project is laid out so hosting is a configuration exercise, and no host-spec
 
 ## Known limitations
 
-- **No real authentication** (see above).
+- **JWTs can't be revoked before they expire.** Resetting a password (or, in principle, any other "kick this session out" action) changes `hashed_password`, but a session cookie issued *before* that reset is still a validly-signed, unexpired JWT - nothing server-side tracks which tokens have been issued to invalidate them early. Mitigated by keeping `JWT_EXPIRY_DAYS` short (7, by default) rather than by any actual revocation; a real fix would be a server-side session/token-version table, which is real added infrastructure this app doesn't otherwise need.
+- **No rate limiting** on `/auth/login`, `/auth/register`, or `/auth/forgot-password`. A private club's login page isn't a realistic target, but there's nothing here stopping a scripted flood of attempts, account-creation spam, or reset-email spam beyond what a hosting platform might add in front of it.
+- **No way to change your email or delete your account.** Password reset exists; account-management beyond that doesn't yet.
 - **Open Library is slow and occasionally times out** (~3 s typical, and I saw a timeout while building this). The search route returns a clean `502` and the UI offers "Try again". Searching runs on submit rather than as you type for the same reason.
 - There's still no way to *edit* a posted comment or an already-set page count, only delete/re-post (comments) or fill in a blank once (page count, and only while it's still null - see `PATCH /books/{id}`).
 - History loads each past book's ratings with its own request. That's fine for a club; a single "picks with progress" endpoint would be the fix if it ever grew large.

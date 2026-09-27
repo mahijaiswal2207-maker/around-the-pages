@@ -1,4 +1,5 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useActiveGroupContext } from '../useActiveGroup'
 import { uploadToCloudinary } from './cloudinary'
 import { api } from './client'
 import type {
@@ -7,6 +8,7 @@ import type {
   Comment,
   Group,
   Highlight,
+  Me,
   Member,
   MemberProgress,
   Nomination,
@@ -15,6 +17,91 @@ import type {
   ProgressUpdate,
   UploadSignature,
 } from './types'
+
+// ---------------------------------------------------------------------------
+// Auth. See backend/app/routers/auth.py for the routes these call, and
+// AuthProvider.tsx for how useMe's result becomes "am I signed in" app-wide.
+// ---------------------------------------------------------------------------
+
+/** The signed-in caller's own account, from the auth cookie - null (an error
+ * state, not a value) when there isn't one. retry: false because a 401 here
+ * just means "not signed in", which is an expected, common state, not
+ * something worth retrying like a flaky network blip. */
+export function useMe() {
+  return useQuery({
+    queryKey: ['auth', 'me'],
+    queryFn: () => api<Me>('/auth/me'),
+    retry: false,
+  })
+}
+
+export function useRegister() {
+  return useMutation({
+    mutationFn: (input: { email: string; password: string; name: string }) =>
+      api<{ email: string; message: string }>('/auth/register', { method: 'POST', body: input }),
+  })
+}
+
+export function useVerifyEmail() {
+  return useMutation({
+    mutationFn: (token: string) => api<{ message: string }>('/auth/verify-email', { method: 'POST', body: { token } }),
+  })
+}
+
+export function useResendVerification() {
+  return useMutation({
+    mutationFn: (email: string) =>
+      api<{ message: string }>('/auth/resend-verification', { method: 'POST', body: { email } }),
+  })
+}
+
+export function useLogin() {
+  const qc = useQueryClient()
+  const { clearGroup } = useActiveGroupContext()
+  return useMutation({
+    mutationFn: (input: { email: string; password: string }) =>
+      api<Me>('/auth/login', { method: 'POST', body: input }),
+    onSuccess: (me) => {
+      // Seed the cache directly from the response rather than waiting on a
+      // refetch: the cookie is already set by the time this resolves, so the
+      // next GET /auth/me would return the same thing anyway - this just skips
+      // the round trip, so AuthProvider sees "signed in" the instant login succeeds.
+      qc.setQueryData(['auth', 'me'], me)
+      // Always clear whatever club was active before (React state included,
+      // not just localStorage - see useActiveGroup.ts's clearGroup), even
+      // though logout already does this too: a shared browser can go
+      // straight from one account's session simply expiring (no explicit
+      // logout) to a *different* account logging in, and that second account
+      // has no business inheriting the first one's active club. RequireGroup
+      // sends them to the picker instead, which auto-selects instantly if
+      // they themselves have exactly one club (see JoinClub.tsx) - costing a
+      // returning solo-club user nothing in practice.
+      clearGroup()
+    },
+  })
+}
+
+export function useLogout() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<{ message: string }>('/auth/logout', { method: 'POST' }),
+    onSuccess: () => qc.setQueryData(['auth', 'me'], null),
+  })
+}
+
+export function useForgotPassword() {
+  return useMutation({
+    mutationFn: (email: string) =>
+      api<{ message: string }>('/auth/forgot-password', { method: 'POST', body: { email } }),
+  })
+}
+
+export function useResetPassword() {
+  return useMutation({
+    mutationFn: (input: { token: string; new_password: string }) =>
+      api<{ message: string }>('/auth/reset-password', { method: 'POST', body: input }),
+  })
+}
 
 // ---------------------------------------------------------------------------
 // Queries. Query keys are hierarchical (['picks', groupId, status]) so a mutation
@@ -79,6 +166,17 @@ export function useMembers(groupId: number) {
   return useQuery({
     queryKey: ['members', groupId],
     queryFn: () => api<Member[]>(`/groups/${groupId}/members`),
+  })
+}
+
+/** Every club the signed-in caller belongs to - what JoinClub.tsx uses to
+ * decide whether to auto-select a solo club, offer a switcher, or show the
+ * "join/create a club" empty state, and what Settings.tsx lists to switch
+ * between clubs from. */
+export function useMyGroups() {
+  return useQuery({
+    queryKey: ['groups', 'mine'],
+    queryFn: () => api<Group[]>('/groups/mine'),
   })
 }
 
@@ -237,15 +335,37 @@ export function useNominate(groupId: number) {
   })
 }
 
-/**
- * "Forgot your invite code?" recovery: group name + your name -> the group (which
- * carries invite_code). A mutation rather than a query because it's a one-shot
- * lookup triggered by a form submit, not something to cache or refetch.
- */
-export function useGroupLookup() {
+/** Start a brand-new club. The caller (from the auth cookie) is added as its
+ * first member in the same request - see routers/groups.py's create_group -
+ * so there's no separate "now join it" step the way there used to be. */
+export function useCreateGroup() {
+  const qc = useQueryClient()
   return useMutation({
-    mutationFn: (input: { group_name: string; member_name: string }) =>
-      api<Group>('/groups/lookup', { query: input }),
+    mutationFn: (name: string) => api<Group>('/groups', { method: 'POST', body: { name } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['groups', 'mine'] }),
+  })
+}
+
+/** Look up a club by invite code, to show "Join <name>?" before committing -
+ * a query, not a mutation: it doesn't change anything (see GET
+ * /groups/{invite_code} in routers/groups.py), just reads. */
+export function useGroupByInviteCode(inviteCode: string | null) {
+  return useQuery({
+    queryKey: ['group-by-code', inviteCode],
+    queryFn: () => api<Group>(`/groups/${encodeURIComponent(inviteCode ?? '')}`),
+    enabled: inviteCode !== null && inviteCode.trim() !== '',
+    retry: false,
+  })
+}
+
+/** Join a club by invite code, linking the signed-in caller's real account to
+ * it. Idempotent on the backend (see join_group) - calling this on a club
+ * already joined is harmless, not an error. */
+export function useJoinGroupByCode() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (inviteCode: string) => api<Group>(`/groups/${encodeURIComponent(inviteCode)}/join`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['groups', 'mine'] }),
   })
 }
 

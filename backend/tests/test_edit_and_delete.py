@@ -114,11 +114,11 @@ def test_delete_my_progress_with_no_existing_row_is_a_no_op(club):
     assert r.status_code == 204  # nothing to delete, but not an error
 
 
-def test_delete_my_progress_requires_membership_and_auth(club):
+def test_delete_my_progress_requires_membership_and_auth(club, engine):
     pick = club.start_pick("Ann", club.book("Ann", pages=300)["id"])
     assert club.client.delete(f"/picks/{pick['id']}/progress/me").status_code == 401
 
-    other = Club(club.client, "Other")
+    other = Club(club.client, engine, "Other")
     other.join("Outsider")
     assert club.client.delete(f"/picks/{pick['id']}/progress/me", headers=other.h("Outsider")).status_code == 403
 
@@ -142,10 +142,10 @@ def test_cannot_delete_someone_elses_comment(club):
     assert len(club.client.get(f"/picks/{pick['id']}/comments", headers=club.h("Ann")).json()) == 1
 
 
-def test_delete_comment_requires_membership_before_ownership(club):
+def test_delete_comment_requires_membership_before_ownership(club, engine):
     pick = club.start_pick("Ann", club.book("Ann")["id"])
     c = _post_comment(club, "Ann", pick["id"])
-    other = Club(club.client, "Other")
+    other = Club(club.client, engine, "Other")
     other.join("Outsider")
     r = club.client.delete(f"/comments/{c['id']}", headers=other.h("Outsider"))
     assert r.status_code == 403  # not a member at all, not just "not the author"
@@ -186,9 +186,9 @@ def test_delete_nomination_removes_its_votes_too(club):
     assert again["vote_count"] == 0
 
 
-def test_delete_nomination_requires_membership(club):
+def test_delete_nomination_requires_membership(club, engine):
     nom = _nominate(club, "Ann", club.book("Ann", "Dune")["id"])
-    other = Club(club.client, "Other")
+    other = Club(club.client, engine, "Other")
     other.join("Outsider")
     assert club.client.delete(f"/nominations/{nom['id']}", headers=other.h("Outsider")).status_code == 403
 
@@ -249,9 +249,9 @@ def test_delete_pick_any_member_can_do_it_not_only_who_started_it(club):
     assert r.status_code == 204
 
 
-def test_delete_pick_requires_membership(club):
+def test_delete_pick_requires_membership(club, engine):
     pick = club.start_pick("Ann", club.book("Ann")["id"])
-    other = Club(club.client, "Other")
+    other = Club(club.client, engine, "Other")
     other.join("Outsider")
     assert club.client.delete(f"/picks/{pick['id']}", headers=other.h("Outsider")).status_code == 403
 

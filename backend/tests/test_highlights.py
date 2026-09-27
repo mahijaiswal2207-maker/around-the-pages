@@ -120,9 +120,9 @@ def test_highlights_are_most_recent_first(club, cloudinary_settings):
     assert [h["id"] for h in listed] == [second["id"], first["id"]]
 
 
-def test_highlights_require_group_membership(club, cloudinary_settings):
+def test_highlights_require_group_membership(club, engine, cloudinary_settings):
     pick = _pick(club)
-    other = Club(club.client, "Other")
+    other = Club(club.client, engine, "Other")
     other.join("Outsider")
     h = other.h("Outsider")
     assert club.client.get(f"/picks/{pick['id']}/highlights", headers=h).status_code == 403
@@ -152,10 +152,10 @@ def test_cannot_delete_someone_elses_highlight(club, cloudinary_settings):
     assert len(club.client.get(f"/picks/{pick['id']}/highlights", headers=club.h("Ann")).json()) == 1
 
 
-def test_delete_requires_group_membership_before_ownership(club, cloudinary_settings):
+def test_delete_requires_group_membership_before_ownership(club, engine, cloudinary_settings):
     pick = _pick(club)
     h = club.highlight("Ann", pick["id"], "test-cloud")
-    other = Club(club.client, "Other")
+    other = Club(club.client, engine, "Other")
     other.join("Outsider")
     r = club.client.delete(f"/highlights/{h['id']}", headers=other.h("Outsider"))
     assert r.status_code == 403  # not a member at all, not just "not the owner"

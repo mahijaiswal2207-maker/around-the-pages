@@ -1,6 +1,8 @@
 import { useState } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
-import { useRequiredSession, useSession } from '../useSession'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { useLogout, useMyGroups } from '../api/hooks'
+import { useRequiredSession } from '../useSession'
+import { useAuth } from '../useAuth'
 import { btnSecondary } from '../styles'
 
 const links = [
@@ -14,9 +16,28 @@ const links = [
 /** Shared chrome for every signed-in page: header, nav, and the page outlet. */
 export function Layout() {
   const session = useRequiredSession()
-  const { signOut } = useSession()
+  const { signOut } = useAuth()
+  const logout = useLogout()
+  // Only used to decide whether "Switch club" is worth showing at all - no
+  // point offering a switcher to someone who's only ever in the one club.
+  const groups = useMyGroups()
   const [copied, setCopied] = useState(false)
   const location = useLocation()
+
+  function onSignOut() {
+    // Order matters: clear local state (signOut, which wipes the query cache
+    // and triggers useMe to refetch) only *after* POST /auth/logout has
+    // actually cleared the server-side cookie, not alongside it. Firing both
+    // at once let the refetch that clearing the cache triggers win the race
+    // against the still-in-flight logout request often enough to matter: it
+    // would hit /auth/me while the cookie was still valid, see the account
+    // as still signed in, and undo the sign-out - caught by a real browser
+    // test clicking "Sign out" and checking where it landed, not by anything
+    // that mocks the request instead of actually racing it. onSettled, not
+    // onSuccess, so a logout request that fails to even reach the server
+    // still leaves someone able to sign out locally, not stuck.
+    logout.mutate(undefined, { onSettled: signOut })
+  }
 
   async function copyInvite() {
     try {
@@ -34,7 +55,17 @@ export function Layout() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3">
           <div>
             <p className="font-serif text-lg font-semibold leading-tight text-ink-900">{session.groupName}</p>
-            <p className="text-xs text-ink-600">Signed in as {session.name}</p>
+            <p className="text-xs text-ink-600">
+              Signed in as {session.name}
+              {groups.data && groups.data.length > 1 && (
+                <>
+                  {' · '}
+                  <Link to="/join-club" className="underline underline-offset-2 hover:text-ink-800">
+                    Switch club
+                  </Link>
+                </>
+              )}
+            </p>
           </div>
           <div className="flex items-center gap-2 text-sm">
             <span className="hidden text-ink-600 sm:inline">Invite code</span>
@@ -46,7 +77,7 @@ export function Layout() {
             >
               {copied ? 'Copied!' : session.inviteCode}
             </button>
-            <button type="button" onClick={signOut} className={`${btnSecondary} !px-3 !py-1.5`}>
+            <button type="button" onClick={onSignOut} className={`${btnSecondary} !px-3 !py-1.5`}>
               Sign out
             </button>
           </div>

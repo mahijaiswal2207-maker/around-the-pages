@@ -85,9 +85,9 @@ def test_update_dates_and_validation(club):
     assert r.status_code == 422  # naive datetimes are rejected
 
 
-def test_picks_are_private_to_their_group(club):
+def test_picks_are_private_to_their_group(club, engine):
     pick = club.start_pick("Ann", club.book("Ann")["id"])
-    other = Club(club.client, "Other")
+    other = Club(club.client, engine, "Other")
     other.join("Outsider")
     assert club.client.get(f"/picks/{pick['id']}", headers=other.h("Outsider")).status_code == 403
     assert club.client.patch(

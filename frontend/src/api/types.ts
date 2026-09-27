@@ -13,13 +13,17 @@ export interface Group {
   invite_code: string
 }
 
-export interface JoinResponse {
-  user_id: number
-  group_id: number
+/** The signed-in caller's own account - what GET /auth/me returns. Distinct from
+ * User (above): email/email_verified are private account details, not something
+ * other club members see about each other (their User only ever has
+ * id/name/avatar_url - see backend/app/schemas/common.py's UserOut). */
+export interface Me {
+  id: number
+  email: string
   name: string
-  group_name: string
-  invite_code: string
-  rejoined: boolean
+  avatar_url: string | null
+  email_verified: boolean
+  created_at: string
 }
 
 export interface Member {
