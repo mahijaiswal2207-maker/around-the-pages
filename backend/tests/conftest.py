@@ -16,6 +16,7 @@ from app.config import Settings, get_settings
 from app.database import Base, get_db
 from app.main import app
 from app.models import EmailVerificationToken, PasswordResetToken, User
+from app.services import open_library
 
 # Read via Settings so TEST_DATABASE_URL can come from backend/.env or the environment.
 TEST_DATABASE_URL = Settings().test_database_url
@@ -32,6 +33,16 @@ def engine():
     yield engine
     Base.metadata.drop_all(engine)
     engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_trending_cache():
+    """open_library.trending() caches its list at module level for an hour, which
+    outlives any one test - without this, whichever test ran first would decide
+    what every later one saw."""
+    open_library.clear_trending_cache()
+    yield
+    open_library.clear_trending_cache()
 
 
 def _test_settings(**overrides) -> Settings:

@@ -237,14 +237,14 @@ def test_trending_returns_candidates(club):
     candidates = [
         BookCandidate(
             open_library_id="OL17930368W", title="Atomic Habits", author="James Clear",
-            cover_url="https://covers.openlibrary.org/b/id/1-M.jpg", total_pages=None,
+            cover_url="https://covers.openlibrary.org/b/id/1-M.jpg", total_pages=432,
         )
     ]
     with patch.object(open_library, "trending", return_value=candidates) as trending:
         r = club.client.get("/books/trending", headers=club.h("Ann"))
     assert r.status_code == 200
-    assert r.json()[0]["title"] == "Atomic Habits" and r.json()[0]["total_pages"] is None
-    trending.assert_called_once_with(limit=20)  # the route's default
+    assert r.json()[0]["title"] == "Atomic Habits"
+    trending.assert_called_once_with(limit=15)  # the route's default
 
 
 def test_trending_upstream_failure_is_502(club):
@@ -263,7 +263,9 @@ def test_trending_requires_user_and_respects_limit(club):
     trending.assert_called_once_with(limit=5)
 
     assert club.client.get("/books/trending", params={"limit": 0}, headers=club.h("Ann")).status_code == 422
-    assert club.client.get("/books/trending", params={"limit": 41}, headers=club.h("Ann")).status_code == 422
+    # 30 is the ceiling: that's how many candidates trending() fetches to trim from.
+    assert club.client.get("/books/trending", params={"limit": 30}, headers=club.h("Ann")).status_code == 200
+    assert club.client.get("/books/trending", params={"limit": 31}, headers=club.h("Ann")).status_code == 422
 
 
 def test_search_and_trending_share_502_handling(club):

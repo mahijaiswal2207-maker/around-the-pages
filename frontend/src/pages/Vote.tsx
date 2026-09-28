@@ -198,7 +198,9 @@ function NominateSearch({ groupId, nominations }: { groupId: number; nominations
 
         {results.isFetching && (
           <Spinner
-            label={isSearching ? 'Searching Open Library… this can take a few seconds' : 'Loading popular books…'}
+            label={isSearching
+                ? 'Searching Open Library… this can take a few seconds'
+                : 'Loading popular books… the first load in a while can take several seconds'}
           />
         )}
         {results.isError && (
@@ -245,10 +247,14 @@ function CandidateRow({
   alreadyNominated: boolean
 }) {
   const nominate = useNominate(groupId)
-  // Open Library often has no page count, and that's fine: it's optional, not a
-  // precondition for nominating. The field just gives whoever's nominating a
-  // chance to fill it in if they happen to know it (ProgressBar.tsx has the
-  // fallback for whenever it's left blank).
+  // Whether to ask for a page count comes down to one thing: does this candidate
+  // already have one. Popular-right-now books always do - the backend looks each
+  // one up and drops any it can't (see open_library.trending) - so their cards
+  // never show the field and nominating is a single click that sends the known
+  // count along. A *search* result can lack one (nothing is filtered out there),
+  // and that's the only place the field appears. It stays optional even then:
+  // the Dashboard's "Add page count" (ProgressBar.tsx) covers a book nominated
+  // without one, so a missing count never blocks nominating.
   const [pages, setPages] = useState('')
   const needsPages = candidate.total_pages === null
 
@@ -273,8 +279,8 @@ function CandidateRow({
         <div className="flex flex-wrap items-center gap-2">
           {needsPages && !alreadyNominated && (
             <div>
-              <label htmlFor={`pages-${candidate.open_library_id}`} className="sr-only">
-                Page count for {candidate.title} (optional)
+              <label htmlFor={`pages-${candidate.open_library_id}`} className="mb-0.5 block text-xs font-medium text-ink-800">
+                Total pages
               </label>
               <input
                 id={`pages-${candidate.open_library_id}`}
@@ -283,10 +289,15 @@ function CandidateRow({
                 inputMode="numeric"
                 value={pages}
                 onChange={(e) => setPages(e.target.value)}
-                placeholder="Pages (optional)"
-                title="Open Library doesn’t know how long this book is. You can enter its page count, or leave this blank and nominate anyway."
-                className={`${inputClass} !w-32`}
+                placeholder="e.g. 320"
+                aria-describedby={`pages-hint-${candidate.open_library_id}`}
+                // Wide enough for the placeholder plus the number input's spinner
+                // arrows, which ate into the old !w-32 and clipped its text.
+                className={`${inputClass} !w-40`}
               />
+              <p id={`pages-hint-${candidate.open_library_id}`} className="mt-0.5 text-xs text-ink-600">
+                Needed for progress %
+              </p>
             </div>
           )}
           <button

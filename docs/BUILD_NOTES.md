@@ -484,3 +484,63 @@ Frontend: `tsc -b`, `vite build`, `oxlint` all clean. Full end-to-end browser ve
 ### Docs
 
 Rewrote README.md's "How identity works" section end to end (it described a "no real auth" trade-off that's simply gone now) and added a new "Cookies, CORS, and SameSite" subsection explaining the httpOnly/Secure/SameSite cookie flags, the `allow_credentials`/`credentials: "include"` requirement on both sides, and precisely when `COOKIE_SAMESITE` needs to move from `lax` to `none` (same registrable domain vs. genuinely different domains) - the exact question this round's task asked to have reasoned through explicitly. Updated the API overview table (the new `/auth/*` routes, and `/groups`'s changed shape). Removed the "forgot invite code" writeup (the route is gone) and updated the group-name-uniqueness section to explain that its original justification no longer strictly applies, and why it was left in place anyway. Added three new Known Limitations specific to this round (JWTs can't be revoked before they expire; no rate limiting on auth routes; no email-change/account-deletion flow) in place of the old single "no real authentication" line. Updated `backend/.env.example` with every new setting, including catching and fixing a real footgun in it while writing this up: an empty `SECRET_KEY=` line would have silently overridden the code's safe dev-only default with an actual empty string for anyone who copied the file verbatim - left commented out instead, with an explanation, so the safe default actually applies until someone deliberately sets a real value.
+
+## Round 10: trending books always come with a page count
+
+A change to the Vote page's default "Popular right now" list: every book in it now has a page count, so nominating one is a single click with no manual entry. Search results are deliberately *not* filtered, and only the ones that lack a count ask for one.
+
+### What Open Library's trending endpoint actually returns (checked first, as asked)
+
+`GET https://openlibrary.org/trending/daily.json?limit=30` returns `{query, works, days, hours}`. Each work carries a key, title, `author_name`/`author_key`, cover fields (`cover_i`, `cover_edition_key`, ...), `edition_count`, `first_publish_year`, language and Internet Archive availability fields, and a nested `editions` block. **No page count anywhere**: no page-ish key on any of the 30 works, and none on the nested `editions.docs[]` either (I collected the union of every key at both levels rather than eyeballing one sample). This was already half-known - `trending()`'s old docstring said `total_pages` "comes back None for every trending result" - and it's why the Vote page grew an optional page field in the first place.
+
+So each candidate needs one more lookup. The lookup that fits the brief ("the same mechanism our search route already uses") is `search.json?q=key:/works/<id>&fields=key,number_of_pages_median&limit=1`, reading `number_of_pages_median`, the exact field `search_by_title` maps to `total_pages`. Measured against the live API before writing any code:
+
+| | result |
+| --- | --- |
+| single lookup | ~1s, returns the median |
+| all 30 candidates (today) | **30 of 30** had a page count |
+| 5 concurrent workers | 30 lookups in 7.4s |
+| 10 concurrent workers | 30 lookups in **10.1s** - slower, not faster |
+| one batched `key:(A OR B OR ...)` query | all 30 in **1.3s**, 30 of 30 with pages |
+
+Two things fall out of that. Concurrency 5 is the pick, and it's a measured choice: Open Library slows down under more parallelism, so a bigger pool isn't a bigger win. And the batched query is ~6x faster than 30 lookups. The brief specified parallel per-book lookups, so that's what's built; the batched form is written up as the obvious follow-up in README.md's Known Limitations and in the summary rather than swapped in unasked.
+
+### Backend
+
+**Files:** `backend/app/services/open_library.py`, `backend/app/routers/books.py`, `backend/tests/test_trending.py` (new), `backend/tests/test_groups_and_books.py`, `backend/tests/conftest.py`
+
+`trending()` now: fetches `TRENDING_CANDIDATES = 30`, looks up each book's page count through a `ThreadPoolExecutor(max_workers=5)` (`pool.map`, so trending's own order is preserved), drops any book still without one, and returns the first `limit` survivors (default 15, so "roughly 12-15 remain" holds even when every candidate survives). It reuses the existing `_fetch` and `OpenLibraryError` rather than growing a second error path; `_fetch` just gained an optional `timeout`, so lookups use a shorter `_LOOKUP_TIMEOUT` (6s read / 3s connect vs the search route's 10s / 5s). `total_pages` is populated on every item, in the same `BookCandidate` shape as `/books/search`.
+
+**Two ways a book can be missing, treated differently on purpose.** "Open Library answered and has no page count" is a stable fact: the book is dropped and the list is still worth caching. "The lookup itself failed" (timeout, 5xx) drops the book from *this* response but **prevents the list being cached** - otherwise one slow request would leave a book off the list for a full hour. If every lookup failed, `trending()` raises `OpenLibraryError` (the route's existing 502), not an empty list that looks like a legitimate answer.
+
+**Caching:** one module-level `(expires_at, books)` tuple in `open_library.py`, one-hour TTL, read through `_now()` (a thin wrapper over `time.monotonic`, so tests can move the clock instead of sleeping). `limit` trims the cached list and is not part of the key, so asking for 5 and then 15 is one rebuild, not two. Rebuilds run under a `threading.Lock` with a re-check after acquiring it (single-flight): six people opening the Vote page on a cold cache share one round of 30 lookups instead of starting six. Failed rebuilds cache nothing. It's in-process memory, so a restart empties it and a multi-worker host rebuilds once per worker; both noted in Known Limitations rather than solved with infrastructure a book club doesn't have.
+
+**Route:** `GET /books/trending?limit=` default 15, ceiling 30 (there are only 30 candidates to trim from; it was 20 / 40 before). `tests/conftest.py` gained an autouse fixture clearing the cache around every test, since a module-level cache outliving one test would otherwise let whichever ran first decide what all the rest see.
+
+### Tests, and what mutation-testing found
+
+`test_trending.py` has 17 tests against a fake `_fetch` (the one function both Open Library endpoints share), so no test touches the network: pages populated on every item and order preserved; books with no median / a median of 0 dropped; 30 candidates requested and each looked up; `limit` trims and defaults to 15; the short timeout is actually passed; lookups genuinely run in parallel but never above 5 at once; a failed lookup drops one book without failing the list; a list trimmed by *failures* isn't cached but one trimmed by *legitimately missing counts* is; total lookup failure and a failed trending fetch are errors and cache nothing; second call makes zero upstream requests; a smaller `limit` after a bigger one is still a hit; expiry at exactly an hour (checked at 59m59s and past it); six concurrent cold requests make one rebuild; and two end-to-end tests through the real route and schema (shape identical to `/search`; a total outage is a 502).
+
+I broke ten behaviours one at a time (keep unfiltered books, never write the cache, cache despite failures, never expire, drop the lock, serial lookups, unbounded lookups, long timeout, swallow an outage into `[]`, fetch only 15 candidates) and confirmed a test failed for each, restoring the file and diffing it against the original after every pass. **Nine were caught on the first try; one wasn't.** "Unbounded concurrency" survived because my parallelism test asserted `max_active <= open_library._LOOKUP_CONCURRENCY` - comparing the constant to itself, so raising the constant to 50 raised the bar with it. Fixed by asserting against a literal 5, and re-run: caught.
+
+One existing test changed meaning: `test_trending_returns_candidates` asserted the route's old default of 20 (now 15), and the bounds test asserts the new ceiling (30 accepted, 31 rejected).
+
+### Live numbers (real Open Library, through the real service)
+
+Three consecutive runs, cache cleared each time: **30 of 30 candidates survived every time**, the default response returned 15, every book had a page count, and rebuilds took **8.8s, 10.3s and 10.3s**. A cache hit takes about **0.01ms**. So today the filter almost never bites - fetching 30 mostly buys headroom for the days it does - and the honest cost is the cold path: the first person to open the Vote page after the hour rolls over waits roughly 9-10 seconds. Everyone else in that hour gets it instantly. I've called that out in Known Limitations with the two cheap mitigations (the batched query above, or warming the cache at startup) instead of quietly hiding it.
+
+### Frontend
+
+**File:** `frontend/src/pages/Vote.tsx`
+
+`CandidateRow` is shared by trending and search, and whether it asks for a page count comes down to one fact - does the candidate already have one. Trending books always do (the backend guarantees it), so their cards have no field at all and Nominate is one click that sends the known `total_pages`. Search results aren't filtered; the ones with a count show "N pages" and hide the field, and the ones without show a visible **"Total pages"** label, the hint **"Needed for progress %"**, and a field widened from `!w-32` to `!w-40` with a shorter placeholder ("e.g. 320") - the old "Pages (optional)" placeholder was being clipped by the number input's spinner arrows. The field stays *optional*: the Dashboard's "Total pages unknown" / "Add page count" fallback is untouched and still covers a book nominated without one. The trending spinner's label now says the first load in a while can take several seconds, matching what the search spinner already did.
+
+### Verification
+
+Backend: `pytest` **171 passed** (154 before this round + the 17 new trending tests), all ten mutations caught after the fix. Frontend: `tsc -b`, `vite build`, `oxlint` clean.
+
+Real browser (Playwright, isolated scratch stack: fresh database, backend on 8007, frontend on 5197, hitting **live** Open Library - nothing mocked): signed up, verified via the logged link, created a club; **cold trending rendered 15 books in 8.9s**; every card showed "N pages" and had **zero inputs** (asserted no label, no field, no old placeholder); one click on "Atomic Habits" left `total_pages=323` on the stored book, matching the 323 shown; a reload with the server cache warm brought trending back in **78ms**; searching "the sun also" showed all 10 results (none filtered) - 8 with a count and no field, 2 without a count showing the "Total pages" label and hint; the placeholder measured 53px against 114px of usable input width (input 158px wide), so it isn't clipped; typing 250 stored `total_pages=250`; leaving it blank still nominated with no count; and the Dashboard still showed "Total pages unknown" and "Add page count" for that book. No horizontal overflow at 1280px or 375px, no unexpected console errors. One caveat on the numbers: a second run of the same script reported "cold" at 0.1s because the backend process still had the first run's cache - the 8.9s above is the real cold figure. The first run also failed once on a bug in my *script* (a live locator filtered on "has a Total pages field" stopped matching a row the moment it was nominated); the application was fine, and the script now pins rows by index. The scratch database and both processes were torn down afterwards; the shared dev stack (ports 8000/5173, database `book_club`) was never touched.
+
+### Docs
+
+README.md: the API table's trending row, a new paragraph under the Open Library section describing the lookup/filter/cache behaviour, and a Known Limitation for the slow cold load, the in-memory per-process cache, and the batched-query alternative.

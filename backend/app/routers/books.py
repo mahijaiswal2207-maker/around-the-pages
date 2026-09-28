@@ -50,10 +50,15 @@ def search_books(q: str = Query(min_length=2, max_length=200)) -> list[BookCandi
 
 
 @router.get("/trending", response_model=list[BookCandidate])
-def trending_books(limit: int = Query(default=20, ge=1, le=40)) -> list[BookCandidate]:
+def trending_books(
+    limit: int = Query(default=open_library.TRENDING_DEFAULT_LIMIT, ge=1, le=open_library.TRENDING_CANDIDATES),
+) -> list[BookCandidate]:
     """Books currently popular on Open Library - a default, non-empty view for the
     "Vote for Next" page before anyone has typed a search. Same response shape as
-    /search (BookCandidate), so the frontend renders both with one component.
+    /search (BookCandidate), except that here total_pages is always populated:
+    open_library.trending() looks each one up and drops any without a page count,
+    so nominating one never needs a manual page entry. The list is cached for an
+    hour, so most requests never touch Open Library at all.
     """
     return _open_library_call(lambda: open_library.trending(limit=limit), when="trending books")
 
