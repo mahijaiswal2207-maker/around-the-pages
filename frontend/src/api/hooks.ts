@@ -3,6 +3,7 @@ import { useActiveGroupContext } from '../useActiveGroup'
 import { uploadToCloudinary } from './cloudinary'
 import { api } from './client'
 import type {
+  AuthConfig,
   Book,
   BookCandidate,
   Comment,
@@ -15,6 +16,7 @@ import type {
   BookPick,
   PickStatus,
   ProgressUpdate,
+  RegisterResult,
   UploadSignature,
 } from './types'
 
@@ -35,10 +37,22 @@ export function useMe() {
   })
 }
 
+/** How this server is set up (whether email features are on), from GET /auth/config.
+ * Public, so it works signed out - the sign-up/login pages need it. Cached for a
+ * few minutes rather than refetched on every focus: it only changes when the
+ * server's own settings do. */
+export function useAuthConfig() {
+  return useQuery({
+    queryKey: ['auth', 'config'],
+    queryFn: () => api<AuthConfig>('/auth/config'),
+    staleTime: 5 * 60_000,
+  })
+}
+
 export function useRegister() {
   return useMutation({
     mutationFn: (input: { email: string; password: string; name: string }) =>
-      api<{ email: string; message: string }>('/auth/register', { method: 'POST', body: input }),
+      api<RegisterResult>('/auth/register', { method: 'POST', body: input }),
   })
 }
 

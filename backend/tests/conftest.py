@@ -62,6 +62,12 @@ def _test_settings(**overrides) -> Settings:
         "cloudinary_api_secret": "",
         "resend_api_key": "",
         "from_email": "",
+        # ON here even though the app's own default is OFF (see app/config.py):
+        # Club.join() and most of the auth suite exercise register -> verify ->
+        # log in, which only exists with email features on. The flag's off
+        # behaviour (and the real default) is covered by test_email_features.py,
+        # which switches it explicitly via set_email_features.
+        "email_features_enabled": True,
     }
     defaults.update(overrides)
     return Settings(**defaults)
@@ -262,6 +268,18 @@ def _override_settings(**overrides):
     # `client` fixture still runs first/tears down last around this, hence
     # `.pop(..., None)` rather than `del` - the override may already be gone.
     app.dependency_overrides.pop(get_settings, None)
+
+
+@pytest.fixture
+def set_email_features(client):
+    """Returns a function that flips EMAIL_FEATURES_ENABLED for the rest of the test
+    - callable mid-test, so a scenario can register while it's on and then switch
+    it off (or the reverse). The `client` fixture's teardown clears the override."""
+
+    def _set(enabled: bool) -> None:
+        app.dependency_overrides[get_settings] = lambda: _test_settings(email_features_enabled=enabled)
+
+    return _set
 
 
 @pytest.fixture

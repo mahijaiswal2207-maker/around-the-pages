@@ -26,6 +26,21 @@ export interface Me {
   created_at: string
 }
 
+/** GET /auth/config - how the server is set up, read instead of hardcoded. */
+export interface AuthConfig {
+  /** EMAIL_FEATURES_ENABLED on the backend. Off: no email verification, no emailed
+   * password reset - see backend/app/routers/auth.py. */
+  email_features_enabled: boolean
+}
+
+export interface RegisterResult {
+  email: string
+  message: string
+  /** True only with email features on: the account can't sign in until its emailed
+   * link is clicked. False: it's already usable, so sign the person straight in. */
+  verification_required: boolean
+}
+
 export interface Member {
   user: User
   joined_at: string

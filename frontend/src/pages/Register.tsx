@@ -1,35 +1,72 @@
-import { useState, type FormEvent } from 'react'
-import { Link, Navigate } from 'react-router-dom'
-import { useRegister, useResendVerification } from '../api/hooks'
+import { useRef, useState, type FormEvent } from 'react'
+import { Link, Navigate, useNavigate } from 'react-router-dom'
+import { useLogin, useRegister, useResendVerification } from '../api/hooks'
 import { AuthLayout } from '../components/AuthLayout'
 import { ErrorNote } from '../components/ui'
 import { useAuth } from '../useAuth'
 import { btnPrimary, btnSecondary, inputClass } from '../styles'
 
 /**
- * Create an account: email + password + display name. Registering never signs
- * you in on its own (see backend's RegisterOut) - the account exists but is
- * unverified until the emailed link is clicked, so this ends on a "check your
- * inbox" state rather than redirecting into the app.
+ * Create an account: email + password (typed twice) + display name. What happens
+ * next depends on what the server says it did, not on a separately-fetched setting
+ * (RegisterResult.verification_required), so this can't disagree with the backend:
+ *   - email features ON: the account is unverified until the emailed link is
+ *     clicked, so this ends on a "check your inbox" screen.
+ *   - OFF: the account is already usable, so skip that screen entirely and sign
+ *     straight in with the credentials just typed (and if that somehow fails, fall
+ *     back to the login page with an "Account created" notice).
  */
 export default function Register() {
   const { user, isLoading } = useAuth()
+  const navigate = useNavigate()
   const register = useRegister()
+  const login = useLogin()
   const resend = useResendVerification()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
   const [name, setName] = useState('')
+  // The mismatch message waits until the person has finished with the confirm box
+  // (left it, or tried to submit) instead of appearing after its first keystroke,
+  // while they're still legitimately mid-way through typing it.
+  const [confirmDone, setConfirmDone] = useState(false)
+  const confirmRef = useRef<HTMLInputElement>(null)
 
   // Already signed in (e.g. arrived here by hand): nothing to do here.
   if (!isLoading && user) return <Navigate to="/" replace />
 
+  const mismatch = confirmDone && confirm !== password
+
   function onSubmit(e: FormEvent) {
     e.preventDefault()
-    register.mutate({ email, password, name })
+    if (confirm !== password) {
+      setConfirmDone(true)
+      confirmRef.current?.focus()
+      return
+    }
+    register.mutate(
+      { email, password, name },
+      {
+        onSuccess: (result) => {
+          if (result.verification_required) return // the "check your inbox" screen below takes over
+          login.mutate(
+            { email, password },
+            {
+              onSuccess: () => navigate('/'),
+              onError: () => navigate('/login', { state: { notice: 'Account created, please log in.' } }),
+            },
+          )
+        },
+      },
+    )
   }
 
-  if (register.isSuccess) {
+  // Covers both requests (register, then the automatic sign-in) so the button
+  // doesn't flicker back to "Create account" between them.
+  const busy = register.isPending || login.isPending || (register.isSuccess && !register.data.verification_required)
+
+  if (register.isSuccess && register.data.verification_required) {
     return (
       <AuthLayout title="Check your inbox" subtitle="One more step before you're in.">
         <p className="text-ink-700">
@@ -102,11 +139,36 @@ export default function Register() {
             className={inputClass}
           />
         </div>
+        <div>
+          <label htmlFor="confirm-password" className="mb-1 block text-sm font-medium">
+            Confirm password
+          </label>
+          <input
+            id="confirm-password"
+            ref={confirmRef}
+            type="password"
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            onBlur={() => confirm !== '' && setConfirmDone(true)}
+            required
+            maxLength={72}
+            autoComplete="new-password"
+            placeholder="Type it again"
+            aria-invalid={mismatch}
+            aria-describedby={mismatch ? 'confirm-password-error' : undefined}
+            className={`${inputClass} ${mismatch ? '!border-red-600' : ''}`}
+          />
+          {mismatch && (
+            <p id="confirm-password-error" role="alert" className="mt-1 text-xs text-red-700">
+              The two passwords don’t match. Type the same password in both boxes.
+            </p>
+          )}
+        </div>
 
         {register.isError && <ErrorNote error={register.error} />}
 
-        <button type="submit" disabled={register.isPending} className={`${btnPrimary} w-full`}>
-          {register.isPending ? 'Creating account…' : 'Create account'}
+        <button type="submit" disabled={busy} className={`${btnPrimary} w-full`}>
+          {busy ? 'Creating account…' : 'Create account'}
         </button>
       </form>
 

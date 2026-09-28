@@ -55,10 +55,18 @@ class Settings(BaseSettings):
     # design-decisions writeup in README.md for the full reasoning.
     cookie_samesite: str = "lax"
 
-    # Resend (https://resend.com) sends verification/password-reset emails. Left
-    # blank by default - see app/services/email.py, which logs the email instead of
-    # sending it when these aren't set, so registration/reset still work locally
-    # with no third-party account.
+    # Master switch for everything that needs an email service: verifying an
+    # address on sign-up, and resetting a forgotten password by emailed link. OFF by
+    # default, so the app works completely with no email provider or domain - see
+    # routers/auth.py for exactly what each mode does. All the email code (services/
+    # email.py, the token tables, the verification/reset routes) stays in place for
+    # when this is turned on; nothing below is read while it's off.
+    email_features_enabled: bool = False
+
+    # Resend (https://resend.com) sends verification/password-reset emails - only
+    # used when email_features_enabled is on. Left blank by default; even with the
+    # feature on, app/services/email.py logs the email instead of sending it when
+    # these aren't set, so the flow can still be developed with no third-party account.
     resend_api_key: str = ""
     from_email: str = ""
 
@@ -67,8 +75,9 @@ class Settings(BaseSettings):
         return bool(self.resend_api_key and self.from_email)
 
     # Where the frontend lives, for building links this backend emails out
-    # (verify-email, reset-password). Not the same thing as cors_origins, which is
-    # about which origins may *call* this API - this is "where does a human click".
+    # (verify-email, reset-password) - only used when email_features_enabled is on.
+    # Not the same thing as cors_origins, which is about which origins may *call*
+    # this API - this is "where does a human click".
     frontend_url: str = "http://localhost:5173"
 
     @field_validator("database_url", "test_database_url")

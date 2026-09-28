@@ -5,7 +5,7 @@ A small web app for a book club, of any size, reading any number of books at onc
 - **Backend:** FastAPI, SQLAlchemy 2, Alembic, Postgres (`backend/`)
 - **Frontend:** React 19, Vite, TypeScript, Tailwind CSS 4, TanStack Query (`frontend/`)
 
-Real accounts: email + password, with email verification and a "forgot password" flow. A signed-in account can belong to several clubs; joining one is an invite code, same as before, just tied to a real identity now instead of a display name typed into a join form. See [How identity works](#how-identity-works-real-accounts).
+Real accounts: email + password. Email verification and emailed password resets exist too, but are **switched off by default** (`EMAIL_FEATURES_ENABLED`), so the app needs no email service or domain to run - see [Email features](#email-features-on-or-off).
 
 ## Repository layout
 
@@ -54,8 +54,9 @@ frontend/
 | `SECRET_KEY` | yes in production | a dev-only placeholder | Signs every session's JWT (see `app/security.py`). The placeholder is fine on a laptop only you can reach; generate a real one before deploying (`openssl rand -hex 32`) - anyone who has this value can forge a valid session cookie for any account. |
 | `JWT_EXPIRY_DAYS` | no | `7` | How long a signed-in session lasts before it has to sign in again. |
 | `COOKIE_SAMESITE` | no | `lax` | The session cookie's `SameSite` attribute. Correct as `lax` as long as the frontend and backend are cookie-"same-site" (same registrable domain); becomes `none` if they're ever on genuinely different domains - see [the cookie/CORS design notes](#cookies-cors-and-samesite) below. |
-| `RESEND_API_KEY`, `FROM_EMAIL` | for real emails | blank | From a (free) [Resend](https://resend.com) account. Sends verification and password-reset emails. Left blank, `app/services/email.py` logs the email (link included) instead of sending it, so the whole auth flow still works with zero third-party setup - see that file. |
-| `FRONTEND_URL` | recommended | `http://localhost:5173` | Where the frontend lives, for building the links this backend emails out (verify-email, reset-password). Not the same thing as `CORS_ORIGINS`, which is about which origins may *call* this API. |
+| `EMAIL_FEATURES_ENABLED` | no | `false` | Master switch for email verification at sign-up and emailed password resets. Off: accounts work immediately and a forgotten password is reset by an admin script; on: the full email flow. See [Email features](#email-features-on-or-off). |
+| `RESEND_API_KEY`, `FROM_EMAIL` | only if email features are on | blank | From a (free) [Resend](https://resend.com) account. Sends verification and password-reset emails. Ignored while the flag is off. Left blank with the flag on, `app/services/email.py` logs the email (link included) instead of sending it. |
+| `FRONTEND_URL` | only if email features are on | `http://localhost:5173` | Where the frontend lives, for building the links this backend emails out (verify-email, reset-password). Ignored while the flag is off. Not the same thing as `CORS_ORIGINS`, which is about which origins may *call* this API. |
 | `TEST_DATABASE_URL` | for tests only | `postgresql+psycopg://localhost:5432/book_club_test` | A **throwaway** database. The tests drop and recreate its tables. |
 
 **Frontend** (`frontend/.env`, copy from `frontend/.env.example`):
@@ -103,7 +104,7 @@ npm run dev                   # http://localhost:5173
 
 ### 4. Use it
 
-Open the frontend and **create an account** (email + password + display name). Without `RESEND_API_KEY`/`FROM_EMAIL` set, the verification email isn't actually sent - it's logged to the backend's console instead, link included; copy that link into the browser to verify. Log in, then **start a new club**. Your invite code appears at the top of every page (click it to copy) and on the Settings page. Friends create their own accounts, verify the same way, and use the code to join.
+Open the frontend and **create an account** (email + password typed twice + display name). With email features off, the default, you're signed straight in - no email involved. With them on (`EMAIL_FEATURES_ENABLED=true`) and no `RESEND_API_KEY`/`FROM_EMAIL`, the verification email is logged to the backend's console instead of sent, link included; copy that link into the browser to verify. Then **start a new club**. Your invite code appears at the top of every page (click it to copy) and on the Settings page. Friends create their own accounts and use the code to join.
 
 ## Migrations
 
@@ -133,7 +134,7 @@ Interactive documentation is served at `/docs` when the backend is running. All 
 
 | Area | Routes |
 | --- | --- |
-| Auth | `POST /auth/register` (*public*), `POST /auth/verify-email` (*public*), `POST /auth/resend-verification` (*public*), `POST /auth/login` (*public*, sets the session cookie), `POST /auth/logout`, `GET /auth/me`, `POST /auth/forgot-password` (*public*), `POST /auth/reset-password` (*public*) |
+| Auth | `GET /auth/config` (*public*, whether email features are on), `POST /auth/register` (*public*), `POST /auth/login` (*public*, sets the session cookie), `POST /auth/logout`, `GET /auth/me`; and, **only with email features on** (otherwise `404`): `POST /auth/verify-email`, `POST /auth/resend-verification`, `POST /auth/forgot-password`, `POST /auth/reset-password` (all *public*) |
 | Groups | `POST /groups` (creates and joins the caller as its first member), `GET /groups/mine` (every club the caller belongs to), `GET /groups/{invite_code}` (look up before joining), `POST /groups/{invite_code}/join` (idempotent), `GET /groups/{group_id}/members` |
 | Books | `GET /books/search?q=`, `GET /books/trending?limit=` (Open Library's "trending today", every book with a page count, cached for an hour - see below), `POST /books`, `GET /books/{id}`, `PATCH /books/{id}` (fill in a missing page count; 409 if already set) |
 | Picks | `POST /groups/{group_id}/picks`, `GET /groups/{group_id}/picks?status=`, `GET /picks/{id}`, `PATCH /picks/{id}`, `DELETE /picks/{id}` (any member; cascades to its progress/comments/highlights) |
@@ -148,11 +149,39 @@ Interactive documentation is served at `/docs` when the backend is running. All 
 
 ### How identity works (real accounts)
 
-Real accounts as of this round: email + password, with email verification and a password-reset flow. `POST /auth/register` creates an unverified account and emails (or, with no email provider configured, logs) a verification link; `POST /auth/login` checks the password and, only once the account is verified, sets an **httpOnly, Secure** session cookie carrying a signed JWT. The browser never touches the token itself - it just gets sent back automatically on every request to this API. `GET /auth/me` returns whoever that cookie names, and every other router derives "who is calling" the exact same way, through one shared dependency: `backend/app/deps.py`'s `get_current_user`. That was already true before this round (it read an `X-User-Id` header instead of a cookie) - only *how* identity is established changed; the rule that every route depends on that one function, never on anything a request body claims about itself, didn't.
+Real accounts: email + password. `POST /auth/register` creates an account (see [Email features](#email-features-on-or-off) for whether it must be verified first); `POST /auth/login` checks the password and sets an **httpOnly, Secure** session cookie carrying a signed JWT. The browser never touches the token itself - it just gets sent back automatically on every request to this API. `GET /auth/me` returns whoever that cookie names, and every other router derives "who is calling" the exact same way, through one shared dependency: `backend/app/deps.py`'s `get_current_user`. That was already true before real accounts existed (it read an `X-User-Id` header instead of a cookie) - only *how* identity is established changed; the rule that every route depends on that one function, never on anything a request body claims about itself, didn't.
 
 A signed-in account can belong to several clubs. Joining one is still `POST /groups/{invite_code}/join` - no body needed anymore, the account comes from the cookie - and it's idempotent: joining a club you're already in just returns it, no error. `GET /groups/mine` lists every club an account belongs to, which is what the frontend's post-login "choose your club" gate (`JoinClub.tsx`) uses to skip straight to a solo club's Dashboard, or offer a switcher for more than one. The previous round's password-less "forgot your invite code?" lookup (by club name + member name) is gone - `GET /groups/mine` makes it unnecessary, and it only ever existed to work around not having real accounts to list against in the first place.
 
 Backend routes that used to trust a client-sent identity (there weren't any that trusted a *body* field even in the password-less version - see the [ownership writeup](#editing-and-deleting-whose-identity-and-what-goes-with-it) below) needed zero changes beyond `get_current_user` itself: `MemberPick`/`MemberGroup`/`MemberNomination` and every router built on `CurrentUser` were already written against "whoever `get_current_user` resolves," so swapping what that function reads from - a header, then a cookie - is the entire migration for all of them.
+
+#### Email features: on or off
+
+`EMAIL_FEATURES_ENABLED` (default **`false`**) is one switch for everything that needs an email service: verifying an address when someone signs up, and resetting a forgotten password by emailed link. Off by default so the app runs with no email provider and no domain. None of the email code was removed - the token tables, `services/email.py`, and every route are still there.
+
+| | **Off** (default) | **On** |
+| --- | --- | --- |
+| `POST /auth/register` | account is created already verified, nothing sent, and the response says `verification_required: false` | account starts unverified; a verification link is emailed (or logged, with no Resend configured) |
+| `POST /auth/login` | never looks at `email_verified` | rejects an unverified account (after the password matches) |
+| verify-email, resend-verification, forgot-password, reset-password | `404` "Email features are turned off on this server." (checked before the request body, so the answer is the same whatever was sent) | work as documented |
+| `GET /auth/config` | `{"email_features_enabled": false}` | `{"email_features_enabled": true}` |
+| Frontend | sign-up signs you straight in (or lands on `/login` with "Account created, please log in." if that sign-in fails); no "Forgot password?" link; the verify/forgot/reset pages say email is turned off | "Check your inbox" screen, "Forgot password?", and the three pages as before |
+| `RESEND_API_KEY`, `FROM_EMAIL`, `FRONTEND_URL` | not read, not required | used to send/build the emails |
+
+The frontend reads the flag from `GET /auth/config` rather than hardcoding it, and decides what to do after sign-up from the register response itself (`verification_required`), so it can't disagree with what the server actually did.
+
+**Resetting a password while email is off.** There's no emailed link, so it's an admin job, run from `backend/` against whatever database `DATABASE_URL` points at:
+
+```bash
+python -m scripts.reset_password someone@example.com            # prompts twice, no echo (recommended)
+python -m scripts.reset_password someone@example.com 'new-password'
+```
+
+It hashes with the app's own `hash_password`, applies the app's own rules (email trimmed and lowercased; password 8-72 characters), and updates an existing account only - it never creates one. Exit status is `0` updated, `1` no account with that email, `2` invalid input. Giving the password as an argument leaves it in your shell history; omit it to be prompted. It doesn't sign anyone out (sessions are stateless JWTs with nothing to revoke - the same limitation as an emailed reset).
+
+**Turning email features back on.** Set `EMAIL_FEATURES_ENABLED=true`, plus `RESEND_API_KEY` and `FROM_EMAIL` from a Resend account (with a verified sending domain, unless you're only testing to your own address) and `FRONTEND_URL` set to the frontend's real origin, then restart the backend. Nothing else changes and no migration is needed. Accounts created while it was off are already marked verified, so nobody is locked out - but note that they were never *actually* verified: turning the flag on does not go back and check that their addresses are real.
+
+**Email addresses** are trimmed and lowercased in one place (`NormalizedEmail` in `backend/app/schemas/auth.py`, used by register, login, resend, forgot, and the script), so `Me@X.com` and `me@x.com` are one account and the database only ever holds the lowercase form. Format checking is `EmailStr` (the `email-validator` library) plus a rule against one-letter top-level domains, which it lets through. With email off, that is *all* the validation there is: an address that's well-formed but not real is accepted, since nothing ever emails it.
 
 #### Cookies, CORS, and SameSite
 
@@ -262,7 +291,7 @@ The project is laid out so hosting is a configuration exercise, and no host-spec
 - Run `alembic upgrade head` as a release/pre-deploy step, not at app start.
 - Set `DATABASE_URL` (the host's `postgres://...` URL works as-is), `CORS_ORIGINS` (your frontend's exact origin, with no trailing slash) and `OPEN_LIBRARY_USER_AGENT`.
 - Set a real `SECRET_KEY` (`openssl rand -hex 32`) - the dev-only placeholder in `app/config.py` is not safe once anyone but you can reach this server.
-- Set `RESEND_API_KEY`/`FROM_EMAIL` (a real Resend account) and `FRONTEND_URL` (the deployed frontend's origin) so verification/reset emails actually go out with working links, instead of only appearing in this server's own logs.
+- Email features stay off unless you set `EMAIL_FEATURES_ENABLED=true`. To use them, also set `RESEND_API_KEY`/`FROM_EMAIL` (a real Resend account)
 - If the frontend and backend won't share a registrable domain (see [Cookies, CORS, and SameSite](#cookies-cors-and-samesite)), set `COOKIE_SAMESITE=none`.
 - `GET /health` is available for health checks.
 
@@ -275,6 +304,7 @@ The project is laid out so hosting is a configuration exercise, and no host-spec
 
 - **JWTs can't be revoked before they expire.** Resetting a password (or, in principle, any other "kick this session out" action) changes `hashed_password`, but a session cookie issued *before* that reset is still a validly-signed, unexpired JWT - nothing server-side tracks which tokens have been issued to invalidate them early. Mitigated by keeping `JWT_EXPIRY_DAYS` short (7, by default) rather than by any actual revocation; a real fix would be a server-side session/token-version table, which is real added infrastructure this app doesn't otherwise need.
 - **No rate limiting** on `/auth/login`, `/auth/register`, or `/auth/forgot-password`. A private club's login page isn't a realistic target, but there's nothing here stopping a scripted flood of attempts, account-creation spam, or reset-email spam beyond what a hosting platform might add in front of it.
+- **With email features off, nothing proves anyone owns the address they signed up with**, and there's no self-service password reset - a forgotten password means an admin running `scripts/reset_password.py`. Both are the price of needing no email service; turning the flag on restores verification for new sign-ups (not retroactively).
 - **No way to change your email or delete your account.** Password reset exists; account-management beyond that doesn't yet.
 - **The first Vote-page load after the trending cache expires is slow (~9-10s).** That's 30 page-count lookups, which the hourly cache then hides from everyone else. Two ways to shrink it if it bothers anyone: one batched `key:(A OR B ...)` query instead of 30 (measured at ~1.3s for all 30), or warming the cache on server start. The cache is also per-process and in-memory, so a restart empties it, and a host running several workers rebuilds it once per worker.
 - **Open Library is slow and occasionally times out** (~3 s typical, and I saw a timeout while building this). The search route returns a clean `502` and the UI offers "Try again". Searching runs on submit rather than as you type for the same reason.

@@ -1,6 +1,7 @@
 import { Route, Routes } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { RequireAuth } from './components/RequireAuth'
+import { RequireEmailFeatures } from './components/RequireEmailFeatures'
 import { RequireGroup } from './components/RequireGroup'
 import Dashboard from './pages/Dashboard'
 import Discussion from './pages/Discussion'
@@ -20,9 +21,12 @@ export default function App() {
       {/* Signed-out only, no guard. */}
       <Route path="/register" element={<Register />} />
       <Route path="/login" element={<Login />} />
-      <Route path="/verify-email" element={<VerifyEmail />} />
-      <Route path="/forgot-password" element={<ForgotPassword />} />
-      <Route path="/reset-password" element={<ResetPassword />} />
+      {/* These three only work with EMAIL_FEATURES_ENABLED on (see the guard). */}
+      <Route element={<RequireEmailFeatures />}>
+        <Route path="/verify-email" element={<VerifyEmail />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
+      </Route>
 
       <Route element={<RequireAuth />}>
         {/* Signed in, but not scoped to any one club - the post-login gate

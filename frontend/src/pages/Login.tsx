@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
-import { Link, Navigate, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { ApiError } from '../api/client'
-import { useLogin, useResendVerification } from '../api/hooks'
+import { useAuthConfig, useLogin, useResendVerification } from '../api/hooks'
 import { AuthLayout } from '../components/AuthLayout'
 import { ErrorNote } from '../components/ui'
 import { useAuth } from '../useAuth'
@@ -10,6 +10,8 @@ import { btnPrimary, btnSecondary, inputClass } from '../styles'
 export default function Login() {
   const { user, isLoading } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+  const config = useAuthConfig()
   const login = useLogin()
   const resend = useResendVerification()
 
@@ -27,6 +29,15 @@ export default function Login() {
     login.mutate({ email, password }, { onSuccess: () => navigate('/') })
   }
 
+  // A one-off message handed over by whoever sent us here (Register, when it
+  // created the account but couldn't sign in on its own) - see Register.tsx.
+  const notice = (location.state as { notice?: string } | null)?.notice
+  // "Forgot password?" only means something with email features on: without them
+  // there's no emailed link to send (recovery is an admin job - see
+  // backend/scripts/reset_password.py). Hidden until the config says so, rather than
+  // shown and pulled back once it loads.
+  const emailFeaturesOn = config.data?.email_features_enabled === true
+
   // "Please verify your email" is a distinct 403, not the generic 401 wrong-
   // credentials case (see routers/auth.py's login) - worth its own affordance
   // (resend the link) rather than just showing the error text.
@@ -34,6 +45,11 @@ export default function Login() {
 
   return (
     <AuthLayout title="Sign in" subtitle="Welcome back.">
+      {notice && (
+        <p role="status" className="mb-4 text-sm font-medium text-forest-700">
+          {notice}
+        </p>
+      )}
       <form onSubmit={onSubmit} className="space-y-4">
         <div>
           <label htmlFor="email" className="mb-1 block text-sm font-medium">
@@ -55,9 +71,11 @@ export default function Login() {
             <label htmlFor="password" className="block text-sm font-medium">
               Password
             </label>
-            <Link to="/forgot-password" className="text-xs font-semibold text-burgundy-800 underline underline-offset-2 hover:text-burgundy-900">
-              Forgot password?
-            </Link>
+            {emailFeaturesOn && (
+              <Link to="/forgot-password" className="text-xs font-semibold text-burgundy-800 underline underline-offset-2 hover:text-burgundy-900">
+                Forgot password?
+              </Link>
+            )}
           </div>
           <input
             id="password"
