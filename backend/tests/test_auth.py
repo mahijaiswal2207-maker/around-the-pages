@@ -9,13 +9,23 @@ import jwt as pyjwt
 from sqlalchemy import text
 
 from app.security import ACCESS_TOKEN_COOKIE
+from app.schemas.auth import SECURITY_QUESTIONS
 from tests.conftest import Club, read_password_reset_token, read_verification_token
 
 PASSWORD = "correct horse battery staple"
 
 
 def _register(client, email="ann@example.com", password=PASSWORD, name="Ann"):
-    return client.post("/auth/register", json={"email": email, "password": password, "name": name})
+    return client.post(
+        "/auth/register",
+        json={
+            "email": email,
+            "password": password,
+            "name": name,
+            "security_question": SECURITY_QUESTIONS[0],
+            "security_answer": "the same test answer",
+        },
+    )
 
 
 def _login(client, email="ann@example.com", password=PASSWORD):

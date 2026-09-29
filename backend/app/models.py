@@ -52,6 +52,21 @@ class User(Base):
     email_verified: Mapped[bool] = mapped_column(default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+    # Self-service password recovery that doesn't depend on email (see
+    # routers/auth.py's /auth/forgot-password/lookup and /reset) - independent of
+    # EMAIL_FEATURES_ENABLED and the EmailVerificationToken/PasswordResetToken
+    # machinery below. Both nullable: every *new* registration is required to set
+    # them (schemas/auth.py's RegisterIn), but an account created before this round
+    # has neither, and there's no email or password to derive a sensible value from
+    # to backfill - see migration 0006. A null security_question is exactly what
+    # routers/auth.py's lookup route uses to tell such an account apart and point
+    # its owner at the admin script (scripts/reset_password.py) instead.
+    security_question: Mapped[str | None] = mapped_column(String(200))
+    # Hashed the same way as hashed_password (passlib/bcrypt via
+    # app/security.py's hash_password) - never store an answer in plain text,
+    # it's still a shared secret even though it's lower-entropy than a password.
+    security_answer_hash: Mapped[str | None] = mapped_column(String(255))
+
 
 class EmailVerificationToken(Base):
     """A one-time link's token, minted by POST /auth/register or

@@ -29,8 +29,16 @@ export interface Me {
 /** GET /auth/config - how the server is set up, read instead of hardcoded. */
 export interface AuthConfig {
   /** EMAIL_FEATURES_ENABLED on the backend. Off: no email verification, no emailed
-   * password reset - see backend/app/routers/auth.py. */
+   * password reset - see backend/app/routers/auth.py. The security-question reset
+   * flow doesn't depend on this at all; it works either way. */
   email_features_enabled: boolean
+  /** The exact, ordered list of security questions the register page's dropdown
+   * should offer - whatever isn't one of these, POST /auth/register will reject. */
+  security_questions: string[]
+}
+
+export interface SecurityQuestionLookup {
+  security_question: string
 }
 
 export interface RegisterResult {

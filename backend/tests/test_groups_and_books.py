@@ -124,7 +124,16 @@ def test_my_groups_is_empty_for_a_brand_new_account(client, engine):
     # register -> verify -> log in by hand here instead, stopping short of ever
     # calling a /groups route.
     email, password = "fresh@example.com", "correct horse battery staple"
-    assert client.post("/auth/register", json={"email": email, "password": password, "name": "Fresh"}).status_code == 201
+    assert client.post(
+        "/auth/register",
+        json={
+            "email": email,
+            "password": password,
+            "name": "Fresh",
+            "security_question": "What city were you born in?",
+            "security_answer": "somewhere",
+        },
+    ).status_code == 201
     token = read_verification_token(engine, email)
     assert client.post("/auth/verify-email", json={"token": token}).status_code == 200
     login = client.post("/auth/login", json={"email": email, "password": password})

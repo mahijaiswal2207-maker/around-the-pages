@@ -17,6 +17,7 @@ import type {
   PickStatus,
   ProgressUpdate,
   RegisterResult,
+  SecurityQuestionLookup,
   UploadSignature,
 } from './types'
 
@@ -51,8 +52,13 @@ export function useAuthConfig() {
 
 export function useRegister() {
   return useMutation({
-    mutationFn: (input: { email: string; password: string; name: string }) =>
-      api<RegisterResult>('/auth/register', { method: 'POST', body: input }),
+    mutationFn: (input: {
+      email: string
+      password: string
+      name: string
+      security_question: string
+      security_answer: string
+    }) => api<RegisterResult>('/auth/register', { method: 'POST', body: input }),
   })
 }
 
@@ -114,6 +120,28 @@ export function useResetPassword() {
   return useMutation({
     mutationFn: (input: { token: string; new_password: string }) =>
       api<{ message: string }>('/auth/reset-password', { method: 'POST', body: input }),
+  })
+}
+
+// --- Security-question recovery: independent of email features entirely (see
+// backend/app/routers/auth.py's module docstring) - no useAuthConfig gate needed
+// around either of these two. ---
+
+/** Step 1: email in, that account's security question out (or a specific error -
+ * unknown account, or one that predates this feature - see ForgotPassword.tsx for
+ * how those two are told apart in the UI). */
+export function useForgotPasswordLookup() {
+  return useMutation({
+    mutationFn: (email: string) =>
+      api<SecurityQuestionLookup>('/auth/forgot-password/lookup', { method: 'POST', body: { email } }),
+  })
+}
+
+/** Step 2: prove you know the answer, set a new password. */
+export function useForgotPasswordReset() {
+  return useMutation({
+    mutationFn: (input: { email: string; security_answer: string; new_password: string }) =>
+      api<{ message: string }>('/auth/forgot-password/reset', { method: 'POST', body: input }),
   })
 }
 

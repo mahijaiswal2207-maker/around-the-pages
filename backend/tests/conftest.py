@@ -16,6 +16,7 @@ from app.config import Settings, get_settings
 from app.database import Base, get_db
 from app.main import app
 from app.models import EmailVerificationToken, PasswordResetToken, User
+from app.schemas.auth import SECURITY_QUESTIONS
 from app.services import open_library
 
 # Read via Settings so TEST_DATABASE_URL can come from backend/.env or the environment.
@@ -156,7 +157,16 @@ class Club:
         email = email or f"{name.lower().replace(' ', '.')}@example.com"
         password = "correct horse battery staple"  # >= 8 chars; every member's is the same, nothing checks it
 
-        r = self.client.post("/auth/register", json={"email": email, "password": password, "name": name})
+        r = self.client.post(
+            "/auth/register",
+            json={
+                "email": email,
+                "password": password,
+                "name": name,
+                "security_question": SECURITY_QUESTIONS[0],
+                "security_answer": "the same test answer",
+            },
+        )
         assert r.status_code == 201, r.text
 
         # Verify through the real endpoint, with the real token the register route

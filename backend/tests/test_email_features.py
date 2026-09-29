@@ -22,6 +22,7 @@ from app.models import EmailVerificationToken, PasswordResetToken, User
 from app.routers import auth as auth_router
 from app.security import ACCESS_TOKEN_COOKIE
 from scripts import reset_password
+from app.schemas.auth import SECURITY_QUESTIONS
 from tests.conftest import TEST_DATABASE_URL, Club, read_password_reset_token
 
 PASSWORD = "correct horse battery staple"
@@ -29,7 +30,16 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 
 def _register(client, email="ann@example.com", password=PASSWORD, name="Ann"):
-    return client.post("/auth/register", json={"email": email, "password": password, "name": name})
+    return client.post(
+        "/auth/register",
+        json={
+            "email": email,
+            "password": password,
+            "name": name,
+            "security_question": SECURITY_QUESTIONS[0],
+            "security_answer": "the same test answer",
+        },
+    )
 
 
 def _login(client, email="ann@example.com", password=PASSWORD):
@@ -62,9 +72,10 @@ def test_the_flag_is_read_from_the_environment(monkeypatch):
 def test_auth_config_reports_the_flag_publicly(client, set_email_features):
     set_email_features(False)
     r = client.get("/auth/config")  # no session needed
-    assert r.status_code == 200 and r.json() == {"email_features_enabled": False}
+    assert r.status_code == 200
+    assert r.json()["email_features_enabled"] is False
     set_email_features(True)
-    assert client.get("/auth/config").json() == {"email_features_enabled": True}
+    assert client.get("/auth/config").json()["email_features_enabled"] is True
 
 
 # --- OFF ------------------------------------------------------------------------

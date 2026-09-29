@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
-import { useLogin, useRegister, useResendVerification } from '../api/hooks'
+import { useAuthConfig, useLogin, useRegister, useResendVerification } from '../api/hooks'
 import { AuthLayout } from '../components/AuthLayout'
 import { ErrorNote } from '../components/ui'
 import { useAuth } from '../useAuth'
@@ -19,6 +19,7 @@ import { btnPrimary, btnSecondary, inputClass } from '../styles'
 export default function Register() {
   const { user, isLoading } = useAuth()
   const navigate = useNavigate()
+  const config = useAuthConfig()
   const register = useRegister()
   const login = useLogin()
   const resend = useResendVerification()
@@ -27,6 +28,9 @@ export default function Register() {
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [name, setName] = useState('')
+  const [securityQuestion, setSecurityQuestion] = useState('')
+  const [securityAnswer, setSecurityAnswer] = useState('')
+  const questions = config.data?.security_questions ?? []
   // The mismatch message waits until the person has finished with the confirm box
   // (left it, or tried to submit) instead of appearing after its first keystroke,
   // while they're still legitimately mid-way through typing it.
@@ -46,7 +50,7 @@ export default function Register() {
       return
     }
     register.mutate(
-      { email, password, name },
+      { email, password, name, security_question: securityQuestion, security_answer: securityAnswer },
       {
         onSuccess: (result) => {
           if (result.verification_required) return // the "check your inbox" screen below takes over
@@ -64,7 +68,8 @@ export default function Register() {
 
   // Covers both requests (register, then the automatic sign-in) so the button
   // doesn't flicker back to "Create account" between them.
-  const busy = register.isPending || login.isPending || (register.isSuccess && !register.data.verification_required)
+  const busy =
+    register.isPending || login.isPending || (register.isSuccess && !register.data.verification_required)
 
   if (register.isSuccess && register.data.verification_required) {
     return (
@@ -165,9 +170,50 @@ export default function Register() {
           )}
         </div>
 
+        <div>
+          <label htmlFor="security-question" className="mb-1 block text-sm font-medium">
+            Security question
+          </label>
+          <select
+            id="security-question"
+            value={securityQuestion}
+            onChange={(e) => setSecurityQuestion(e.target.value)}
+            required
+            disabled={config.isPending}
+            className={inputClass}
+          >
+            <option value="" disabled>
+              {config.isPending ? 'Loading…' : 'Choose one'}
+            </option>
+            {questions.map((q) => (
+              <option key={q} value={q}>
+                {q}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-ink-600">
+            Lets you reset your own password later without an email - see "Forgot password?" on the sign-in page.
+          </p>
+        </div>
+        <div>
+          <label htmlFor="security-answer" className="mb-1 block text-sm font-medium">
+            Answer
+          </label>
+          <input
+            id="security-answer"
+            value={securityAnswer}
+            onChange={(e) => setSecurityAnswer(e.target.value)}
+            required
+            maxLength={200}
+            autoComplete="off"
+            placeholder="Something only you'd know"
+            className={inputClass}
+          />
+        </div>
+
         {register.isError && <ErrorNote error={register.error} />}
 
-        <button type="submit" disabled={busy} className={`${btnPrimary} w-full`}>
+        <button type="submit" disabled={busy || config.isPending} className={`${btnPrimary} w-full`}>
           {busy ? 'Creating account…' : 'Create account'}
         </button>
       </form>

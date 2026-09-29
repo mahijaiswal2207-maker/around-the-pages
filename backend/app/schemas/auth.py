@@ -30,6 +30,53 @@ def normalize_email(value: str) -> str:
 
 NormalizedEmail = Annotated[EmailStr, AfterValidator(normalize_email)]
 
+# The fixed set of security questions offered at registration (see RegisterIn) and
+# checked at self-service recovery time (see ForgotPasswordLookupOut /
+# ResetBySecurityAnswerIn). A short, curated list - not free text - so there's a
+# fixed, known vocabulary to reason about, the same way EMAIL_FEATURES_ENABLED's
+# on/off states are a fixed pair rather than open-ended config. Exposed to the
+# frontend via GET /auth/config (AuthConfigOut.security_questions) rather than
+# hardcoded a second time in TypeScript, so the dropdown can never drift from what
+# the backend will actually accept.
+SECURITY_QUESTIONS: tuple[str, ...] = (
+    "What was your first pet's name?",
+    "What city were you born in?",
+    "What's your favorite book?",
+    "What was your childhood nickname?",
+)
+
+
+def _validate_security_question(value: str) -> str:
+    if value not in SECURITY_QUESTIONS:
+        raise ValueError(f"security_question must be one of: {', '.join(SECURITY_QUESTIONS)}")
+    return value
+
+
+SecurityQuestion = Annotated[str, AfterValidator(_validate_security_question)]
+
+
+def normalize_security_answer(value: str) -> str:
+    """Trimmed and lowercased before hashing (at registration) or checking (at
+    reset), the same reasoning as normalize_email above: the person typing an
+    answer back weeks or months later has no way to know or remember whether they
+    originally typed "Fluffy", "fluffy", or " fluffy " - only the letters should
+    have to match, not incidental case or whitespace.
+    """
+    value = value.strip().lower()
+    if not value:
+        raise ValueError("must not be blank")
+    return value
+
+
+# max_length=200, not 72 like NewPassword: an answer ("What's your favorite
+# book?") can legitimately run longer than a password is expected to, and there's
+# no reason to refuse a long-but-real answer just because it's long. It's still
+# hashed with the same bcrypt as a password, though, which only ever looks at the
+# first 72 *bytes* - two different long answers sharing that prefix would hash
+# identically past it, the same caveat NewPassword documents, just less likely to
+# bite in practice given the shorter, more specific answers this field expects.
+SecurityAnswer = Annotated[str, Field(min_length=1, max_length=200), AfterValidator(normalize_security_answer)]
+
 # max_length=72: bcrypt only ever looks at a password's first 72 *bytes* - two
 # passwords sharing that prefix would hash identically past it. Rejecting anything
 # longer up front is a clearer story than silently truncating. One definition,
@@ -42,6 +89,12 @@ class RegisterIn(BaseModel):
     email: NormalizedEmail
     password: NewPassword
     name: str = Field(max_length=80)
+    # Both required - registering without setting up self-service recovery would
+    # just be creating tomorrow's "no security question" account (see User's
+    # docstring in models.py for what that means: no self-serve reset, an admin
+    # has to run scripts/reset_password.py instead).
+    security_question: SecurityQuestion
+    security_answer: SecurityAnswer
 
     _clean = field_validator("name")(_clean_name)
 
@@ -78,6 +131,28 @@ class ForgotPasswordIn(BaseModel):
     email: NormalizedEmail
 
 
+class ForgotPasswordLookupIn(BaseModel):
+    """POST /auth/forgot-password/lookup - step 1 of the security-question reset,
+    independent of EMAIL_FEATURES_ENABLED (see routers/auth.py)."""
+
+    email: NormalizedEmail
+
+
+class SecurityQuestionOut(BaseModel):
+    security_question: str
+
+
+class ResetBySecurityAnswerIn(BaseModel):
+    """POST /auth/forgot-password/reset - step 2: prove you know the answer, set a
+    new password. security_answer is normalized the same way it was at
+    registration (schemas/auth.py's SecurityAnswer), so casing/whitespace can't
+    cause a false mismatch."""
+
+    email: NormalizedEmail
+    security_answer: SecurityAnswer
+    new_password: NewPassword
+
+
 class ResetPasswordIn(BaseModel):
     token: str
     new_password: NewPassword
@@ -109,3 +184,7 @@ class AuthConfigOut(BaseModel):
     doesn't hardcode it (see GET /auth/config)."""
 
     email_features_enabled: bool
+    # The exact, ordered list RegisterIn will actually accept for
+    # security_question - see SECURITY_QUESTIONS above. Read by the register
+    # page's dropdown, so it can never drift from what the backend enforces.
+    security_questions: list[str]

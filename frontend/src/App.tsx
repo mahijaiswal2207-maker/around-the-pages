@@ -6,6 +6,7 @@ import { RequireGroup } from './components/RequireGroup'
 import Dashboard from './pages/Dashboard'
 import Discussion from './pages/Discussion'
 import ForgotPassword from './pages/ForgotPassword'
+import ForgotPasswordEmail from './pages/ForgotPasswordEmail'
 import History from './pages/History'
 import JoinClub from './pages/JoinClub'
 import Login from './pages/Login'
@@ -21,10 +22,14 @@ export default function App() {
       {/* Signed-out only, no guard. */}
       <Route path="/register" element={<Register />} />
       <Route path="/login" element={<Login />} />
+      {/* Security-question reset: works whether EMAIL_FEATURES_ENABLED is on or
+          off (see backend/app/routers/auth.py's module docstring), so unlike the
+          three below it sits outside RequireEmailFeatures entirely. */}
+      <Route path="/forgot-password" element={<ForgotPassword />} />
       {/* These three only work with EMAIL_FEATURES_ENABLED on (see the guard). */}
       <Route element={<RequireEmailFeatures />}>
         <Route path="/verify-email" element={<VerifyEmail />} />
-        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/forgot-password/email" element={<ForgotPasswordEmail />} />
         <Route path="/reset-password" element={<ResetPassword />} />
       </Route>
 

@@ -5,7 +5,7 @@ A small web app for a book club, of any size, reading any number of books at onc
 - **Backend:** FastAPI, SQLAlchemy 2, Alembic, Postgres (`backend/`)
 - **Frontend:** React 19, Vite, TypeScript, Tailwind CSS 4, TanStack Query (`frontend/`)
 
-Real accounts: email + password. Email verification and emailed password resets exist too, but are **switched off by default** (`EMAIL_FEATURES_ENABLED`), so the app needs no email service or domain to run - see [Email features](#email-features-on-or-off).
+Real accounts: email + password, with a security question set at sign-up so a forgotten password can be self-reset with no email involved. Email verification and emailed password resets exist too, but are **switched off by default** (`EMAIL_FEATURES_ENABLED`), so the app needs no email service or domain to run - see [Email features](#email-features-on-or-off) and [Password recovery](#password-recovery-security-question-vs-emailed-link).
 
 ## Repository layout
 
@@ -26,7 +26,7 @@ backend/
 frontend/
   src/
     api/               fetch wrapper, TypeScript types, TanStack Query hooks
-    pages/             Register, Login, VerifyEmail, ForgotPassword, ResetPassword, JoinClub,
+    pages/             Register, Login, VerifyEmail, ForgotPassword, ForgotPasswordEmail, ResetPassword, JoinClub,
                         Dashboard, Discussion, History, Vote, Settings
     components/        Layout, route guards (RequireAuth, RequireGroup), and shared UI pieces
     AuthProvider.tsx   "Am I signed in" - wraps GET /auth/me
@@ -54,7 +54,7 @@ frontend/
 | `SECRET_KEY` | yes in production | a dev-only placeholder | Signs every session's JWT (see `app/security.py`). The placeholder is fine on a laptop only you can reach; generate a real one before deploying (`openssl rand -hex 32`) - anyone who has this value can forge a valid session cookie for any account. |
 | `JWT_EXPIRY_DAYS` | no | `7` | How long a signed-in session lasts before it has to sign in again. |
 | `COOKIE_SAMESITE` | no | `lax` | The session cookie's `SameSite` attribute. Correct as `lax` as long as the frontend and backend are cookie-"same-site" (same registrable domain); becomes `none` if they're ever on genuinely different domains - see [the cookie/CORS design notes](#cookies-cors-and-samesite) below. |
-| `EMAIL_FEATURES_ENABLED` | no | `false` | Master switch for email verification at sign-up and emailed password resets. Off: accounts work immediately and a forgotten password is reset by an admin script; on: the full email flow. See [Email features](#email-features-on-or-off). |
+| `EMAIL_FEATURES_ENABLED` | no | `false` | Master switch for email verification at sign-up and emailed password resets. Off: accounts work immediately, and a forgotten password is self-reset with the security question set at sign-up (or, for an account old enough to predate that feature, by an admin script). On: the full email flow, plus the security question still works as an alternative. See [Email features](#email-features-on-or-off) and [Password recovery](#password-recovery-security-question-vs-emailed-link). |
 | `RESEND_API_KEY`, `FROM_EMAIL` | only if email features are on | blank | From a (free) [Resend](https://resend.com) account. Sends verification and password-reset emails. Ignored while the flag is off. Left blank with the flag on, `app/services/email.py` logs the email (link included) instead of sending it. |
 | `FRONTEND_URL` | only if email features are on | `http://localhost:5173` | Where the frontend lives, for building the links this backend emails out (verify-email, reset-password). Ignored while the flag is off. Not the same thing as `CORS_ORIGINS`, which is about which origins may *call* this API. |
 | `TEST_DATABASE_URL` | for tests only | `postgresql+psycopg://localhost:5432/book_club_test` | A **throwaway** database. The tests drop and recreate its tables. |
@@ -104,7 +104,9 @@ npm run dev                   # http://localhost:5173
 
 ### 4. Use it
 
-Open the frontend and **create an account** (email + password typed twice + display name). With email features off, the default, you're signed straight in - no email involved. With them on (`EMAIL_FEATURES_ENABLED=true`) and no `RESEND_API_KEY`/`FROM_EMAIL`, the verification email is logged to the backend's console instead of sent, link included; copy that link into the browser to verify. Then **start a new club**. Your invite code appears at the top of every page (click it to copy) and on the Settings page. Friends create their own accounts and use the code to join.
+Open the frontend and **create an account** (email + password typed twice + display name + a security question and answer, picked from a short fixed list). With email features off, the default, you're signed straight in - no email involved. With them on (`EMAIL_FEATURES_ENABLED=true`) and no `RESEND_API_KEY`/`FROM_EMAIL`, the verification email is logged to the backend's console instead of sent, link included; copy that link into the browser to verify. Then **start a new club**. Your invite code appears at the top of every page (click it to copy) and on the Settings page. Friends create their own accounts and use the code to join.
+
+Forgot your password? Click **"Forgot password?"** on the login page - it's there whether email features are on or off - and answer your security question to set a new one, no email required. See [Password recovery](#password-recovery-security-question-vs-emailed-link).
 
 ## Migrations
 
@@ -134,7 +136,7 @@ Interactive documentation is served at `/docs` when the backend is running. All 
 
 | Area | Routes |
 | --- | --- |
-| Auth | `GET /auth/config` (*public*, whether email features are on), `POST /auth/register` (*public*), `POST /auth/login` (*public*, sets the session cookie), `POST /auth/logout`, `GET /auth/me`; and, **only with email features on** (otherwise `404`): `POST /auth/verify-email`, `POST /auth/resend-verification`, `POST /auth/forgot-password`, `POST /auth/reset-password` (all *public*) |
+| Auth | `GET /auth/config` (*public*, whether email features are on, plus the fixed list of security questions), `POST /auth/register` (*public*), `POST /auth/login` (*public*, sets the session cookie), `POST /auth/logout`, `GET /auth/me`; `POST /auth/forgot-password/lookup` and `POST /auth/forgot-password/reset` (*public*, security-question recovery - always available, regardless of the flag); and, **only with email features on** (otherwise `404`): `POST /auth/verify-email`, `POST /auth/resend-verification`, `POST /auth/forgot-password`, `POST /auth/reset-password` (all *public*) |
 | Groups | `POST /groups` (creates and joins the caller as its first member), `GET /groups/mine` (every club the caller belongs to), `GET /groups/{invite_code}` (look up before joining), `POST /groups/{invite_code}/join` (idempotent), `GET /groups/{group_id}/members` |
 | Books | `GET /books/search?q=`, `GET /books/trending?limit=` (Open Library's "trending today", every book with a page count, cached for an hour - see below), `POST /books`, `GET /books/{id}`, `PATCH /books/{id}` (fill in a missing page count; 409 if already set) |
 | Picks | `POST /groups/{group_id}/picks`, `GET /groups/{group_id}/picks?status=`, `GET /picks/{id}`, `PATCH /picks/{id}`, `DELETE /picks/{id}` (any member; cascades to its progress/comments/highlights) |
@@ -170,7 +172,7 @@ Backend routes that used to trust a client-sent identity (there weren't any that
 
 The frontend reads the flag from `GET /auth/config` rather than hardcoding it, and decides what to do after sign-up from the register response itself (`verification_required`), so it can't disagree with what the server actually did.
 
-**Resetting a password while email is off.** There's no emailed link, so it's an admin job, run from `backend/` against whatever database `DATABASE_URL` points at:
+**The admin fallback.** For an account that has neither a working security question (see [Password recovery](#password-recovery-security-question-vs-emailed-link) below) nor email features to fall back on, resetting its password is an admin job, run from `backend/` against whatever database `DATABASE_URL` points at:
 
 ```bash
 python -m scripts.reset_password someone@example.com            # prompts twice, no echo (recommended)
@@ -182,6 +184,24 @@ It hashes with the app's own `hash_password`, applies the app's own rules (email
 **Turning email features back on.** Set `EMAIL_FEATURES_ENABLED=true`, plus `RESEND_API_KEY` and `FROM_EMAIL` from a Resend account (with a verified sending domain, unless you're only testing to your own address) and `FRONTEND_URL` set to the frontend's real origin, then restart the backend. Nothing else changes and no migration is needed. Accounts created while it was off are already marked verified, so nobody is locked out - but note that they were never *actually* verified: turning the flag on does not go back and check that their addresses are real.
 
 **Email addresses** are trimmed and lowercased in one place (`NormalizedEmail` in `backend/app/schemas/auth.py`, used by register, login, resend, forgot, and the script), so `Me@X.com` and `me@x.com` are one account and the database only ever holds the lowercase form. Format checking is `EmailStr` (the `email-validator` library) plus a rule against one-letter top-level domains, which it lets through. With email off, that is *all* the validation there is: an address that's well-formed but not real is accepted, since nothing ever emails it.
+
+#### Password recovery: security question vs. emailed link
+
+Two self-service recovery paths coexist, plus the admin script above as the last resort:
+
+| | Security question | Emailed link |
+| --- | --- | --- |
+| Available | always, regardless of `EMAIL_FEATURES_ENABLED` | only with `EMAIL_FEATURES_ENABLED=true` |
+| Set up | at registration - one of four fixed questions, plus an answer | nothing to set up |
+| How it works | `POST /auth/forgot-password/lookup` (email → the account's question) then `POST /auth/forgot-password/reset` (email + answer + new password) | `POST /auth/forgot-password` (emails/logs a one-time link) then `POST /auth/reset-password` (token + new password) |
+| Reusable | yes - the same question/answer work again next time | no - one-time token |
+| Frontend | `/forgot-password`, linked unconditionally from the login page | `/forgot-password/email`, only reachable (and only linked) with the flag on |
+
+The answer is normalised the same way email is (trimmed, lowercased) before hashing with the app's own password hasher - `Fluffy`, `fluffy`, and ` FLUFFY ` are the same answer, and none of them are stored in plain text.
+
+**The lookup route's privacy trade-off, stated explicitly:** `POST /auth/forgot-password/lookup` answers `404` for an unregistered email and a different, specific `409` ("this account doesn't have a security question set up... ask whoever runs this club's server") for one that predates this feature - which means the route confirms whether an email is registered on this server at all, something the rest of this app deliberately avoids (login's single generic 401, and the emailed-link route's identical response either way). For a private, invite-only book club, knowing "is this even an account here" in exchange for genuine self-service recovery is judged an acceptable trade; it would not be for a public-facing service. The second route, `POST /auth/forgot-password/reset`, draws the line back the other way and answers with exactly one generic message ("That answer didn't match. Nothing was changed.") whether the email is unknown, has no question set, or the answer is wrong - it never becomes a second way to probe either fact.
+
+**Accounts created before this feature existed** have no security question at all (nothing to derive one from - see the migration in `docs/BUILD_NOTES.md`). They'll get the `409` fallback message pointing at the admin, and need `scripts/reset_password.py` run for them once, same as any account with email features off and no question set for any other reason.
 
 #### Cookies, CORS, and SameSite
 
@@ -304,7 +324,7 @@ The project is laid out so hosting is a configuration exercise, and no host-spec
 
 - **JWTs can't be revoked before they expire.** Resetting a password (or, in principle, any other "kick this session out" action) changes `hashed_password`, but a session cookie issued *before* that reset is still a validly-signed, unexpired JWT - nothing server-side tracks which tokens have been issued to invalidate them early. Mitigated by keeping `JWT_EXPIRY_DAYS` short (7, by default) rather than by any actual revocation; a real fix would be a server-side session/token-version table, which is real added infrastructure this app doesn't otherwise need.
 - **No rate limiting** on `/auth/login`, `/auth/register`, or `/auth/forgot-password`. A private club's login page isn't a realistic target, but there's nothing here stopping a scripted flood of attempts, account-creation spam, or reset-email spam beyond what a hosting platform might add in front of it.
-- **With email features off, nothing proves anyone owns the address they signed up with**, and there's no self-service password reset - a forgotten password means an admin running `scripts/reset_password.py`. Both are the price of needing no email service; turning the flag on restores verification for new sign-ups (not retroactively).
+- **With email features off, nothing proves anyone owns the address they signed up with.** That's the price of needing no email service; turning the flag on restores verification for new sign-ups (not retroactively). Self-service password reset itself is *not* limited to email being on any more - see [Password recovery](#password-recovery-security-question-vs-emailed-link) - but it only covers accounts that have a security question set: one predating that feature, or one whose owner can no longer answer their own question, still needs an admin running `scripts/reset_password.py`. The security-question lookup route also confirms whether an email is registered on this server at all, a deliberate trade-off for a private club explained in the same section.
 - **No way to change your email or delete your account.** Password reset exists; account-management beyond that doesn't yet.
 - **The first Vote-page load after the trending cache expires is slow (~9-10s).** That's 30 page-count lookups, which the hourly cache then hides from everyone else. Two ways to shrink it if it bothers anyone: one batched `key:(A OR B ...)` query instead of 30 (measured at ~1.3s for all 30), or warming the cache on server start. The cache is also per-process and in-memory, so a restart empties it, and a host running several workers rebuilds it once per worker.
 - **Open Library is slow and occasionally times out** (~3 s typical, and I saw a timeout while building this). The search route returns a clean `502` and the UI offers "Try again". Searching runs on submit rather than as you type for the same reason.
