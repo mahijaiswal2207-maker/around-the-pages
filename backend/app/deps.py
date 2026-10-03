@@ -10,8 +10,8 @@ Real accounts, real passwords - see app/routers/auth.py for the full flow
      issues a JWT and sets it as an httpOnly, Secure cookie (never returned in the
      JSON body - client-side JS never touches the token itself).
   2. The browser's cookie jar sends that cookie back automatically on every
-     request to this API (same-site; see cookie_samesite in config.py for what
-     that means and when it'd need to change).
+     request to this API (see Settings.cookie_samesite/cookie_secure in
+     config.py, which pick the SameSite/Secure pairing from ENVIRONMENT).
   3. get_current_user below reads the cookie, verifies the JWT's signature and
      expiry (app/security.py), and loads the User it names.
 

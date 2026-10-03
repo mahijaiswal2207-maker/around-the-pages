@@ -656,3 +656,47 @@ Real browser (Playwright, two isolated stacks - flag-off backend on 8010/fronten
 ### Docs
 
 README.md: the identity/email-features section gains a new "Password recovery: security question vs. emailed link" subsection (the three-path table, the privacy trade-off spelled out, and the pre-migration admin-fallback note); the API table gains the two new routes; the Known Limitations entry about "no self-service reset" is corrected - one now exists whenever an account has a security question set, and the limitation is scoped down to pre-migration accounts and the lookup route's privacy trade-off.
+
+## Round 13: fix - the session cookie wasn't sent cross-site in production
+
+A bug fix, not a new feature: the auth cookie was set `SameSite=Lax` unconditionally. That's correct whenever the frontend and backend are cookie-"same-site" - same registrable domain, which is true of `localhost:5173`/`localhost:8000` in local dev (see Round 9's "Cookies, CORS, and SameSite" writeup) - but a real deployment with the frontend on one host and the backend on another (e.g. a Vercel frontend, a Render backend) are genuinely different *sites*, and a browser never sends a `Lax` cookie on a cross-site `fetch`/XHR request at all. Signing in would appear to succeed (the `Set-Cookie` arrives) and then every subsequent request would look signed-out (the cookie never goes back out).
+
+### The fix
+
+**File:** `backend/app/config.py`, `app/routers/auth.py`, `app/deps.py`
+
+A new `ENVIRONMENT` setting (`"development"`, the default, or `"production"`) replaces the old standalone `COOKIE_SAMESITE` setting, and now drives **both** of the cookie's `SameSite`/`Secure` attributes together as a pair, via two new `Settings` properties (`cookie_samesite`, `cookie_secure`) rather than `_set_auth_cookie` touching either independently:
+
+| | `SameSite` | `Secure` |
+| --- | --- | --- |
+| `development` (default) | `Lax` | not set |
+| `production` | `None` | set |
+
+Pairing them deliberately removes a way to misconfigure this into "works in no browser": browsers reject `SameSite=None` without `Secure` outright, so the two attributes were never independently meaningful in the first place - there was no reason to let them drift out of sync via two separate settings. `development`'s `Secure` is now genuinely unset (not just "set but harmless over `localhost`", which is what the code did before this round - Round 9 confirmed that `Secure`-over-`http://localhost` happens to work because of a browser-level exception, but there was no reason to rely on that exception once this needed to vary by environment anyway).
+
+### Why not just flip `COOKIE_SAMESITE=none` and leave `Secure` hardcoded on?
+
+`Secure` was already unconditionally `True`, so that alone would have worked for the production case without touching `Secure` at all. Introducing `ENVIRONMENT` instead of a second standalone flag means a deploy only has to get *one* setting right (and `development`'s default needs no action at all) rather than two that have to agree with each other - the previous design (`COOKIE_SAMESITE` as its own independent setting) made it possible to set `COOKIE_SAMESITE=none` and forget `Secure`, which browsers would simply reject outright, or leave `COOKIE_SAMESITE=lax` with `Secure=True` in a real cross-site deploy, which looks fine in a curl/Postman check (the header is well-formed) and silently fails only in a real browser.
+
+### Tests, and what mutation-testing found
+
+**File:** `backend/tests/test_auth.py` (new tests), `backend/tests/conftest.py` (`production_settings` fixture, following the existing `cloudinary_settings` pattern)
+
+The existing `test_login_sets_an_httponly_secure_samesite_cookie` asserted `"secure" in set_cookie` for the default settings - true under the old unconditional `secure=True`, false now that `development` leaves it unset. Split into two: `test_login_sets_an_httponly_lax_cookie_in_development` (default settings; asserts `secure` is **absent**, not merely falsy - `Set-Cookie`'s `Secure` is a bare flag, there's no `secure=false` form of it) and `test_login_sets_a_secure_samesite_none_cookie_in_production` (using the new `production_settings` fixture). Two more tests pin the `Settings` properties directly (`cookie_samesite`/`cookie_secure`/`is_production` for both values of `ENVIRONMENT`, including reading it from a real environment variable via `monkeypatch`), mirroring the existing pattern for `EMAIL_FEATURES_ENABLED`.
+
+Mutation-tested by breaking five things one at a time and confirming each failed the right test before reverting: `cookie_samesite` always returning `"lax"`, `cookie_secure` always returning `False`, `is_production`'s comparison inverted, and `_set_auth_cookie` hardcoding `secure=True` or `samesite="lax"` directly instead of reading the settings properties. All five caught; files diffed against backups afterward to confirm a clean revert.
+
+### Double-checked, as asked
+
+- **`allow_credentials=True`** on `CORSMiddleware` in `backend/app/main.py`: already set, unchanged by this round.
+- **`allow_origins` is never a wildcard**: already `get_settings().cors_origin_list`, the parsed `CORS_ORIGINS` env var (a real origin list, comma-separated), not `"*"` - and FastAPI/Starlette's `CORSMiddleware` refuses to combine a literal `"*"` with `allow_credentials=True` regardless, so this was already correct and would fail loudly if it weren't. One clarification: `FRONTEND_URL` (mentioned alongside `CORS_ORIGINS` in the request) plays no part in CORS at all - it's a separate setting used only for building the links in emailed verification/reset messages (see Round 9/11). The setting that actually governs which origins may call this API is `CORS_ORIGINS` alone.
+
+Neither needed a code change; both were already correct before this round, and remain so.
+
+### Verification
+
+Backend: full `pytest` **238 passed** (235 before this round + 4 new); the two cookie-mutation tests and the Settings-property tests all pass with the fix, fail without it (confirmed above). Frontend: unaffected - no frontend code reads or sets any cookie attribute (that's exactly the point of `httponly`); `frontend/src/api/client.ts`'s `credentials: 'include'` was already in place and is unchanged.
+
+### Docs
+
+README.md: replaced `COOKIE_SAMESITE` with `ENVIRONMENT` in the env-var table, the "Cookies, CORS, and SameSite" design-decisions section (now explains the paired `SameSite`/`Secure` setting and why production doesn't try to special-case a shared-registrable-domain deployment), and the deployment notes (`ENVIRONMENT=production` in place of the old `COOKIE_SAMESITE=none` instruction). `backend/.env.example` updated to match.

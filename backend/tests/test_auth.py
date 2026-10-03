@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 import jwt as pyjwt
 from sqlalchemy import text
 
+from app.config import Settings
 from app.security import ACCESS_TOKEN_COOKIE
 from app.schemas.auth import SECURITY_QUESTIONS
 from tests.conftest import Club, read_password_reset_token, read_verification_token
@@ -140,7 +141,24 @@ def test_resend_verification_gives_the_same_response_for_unknown_or_already_veri
 # --- login / logout / me ---------------------------------------------------
 
 
-def test_login_sets_an_httponly_secure_samesite_cookie(client, engine):
+def test_environment_defaults_to_development_with_a_lax_not_secure_cookie(monkeypatch):
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    settings = Settings(_env_file=None)
+    assert settings.environment == "development"
+    assert settings.is_production is False
+    assert settings.cookie_samesite == "lax"
+    assert settings.cookie_secure is False
+
+
+def test_environment_production_is_read_from_the_real_environment_variable(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    settings = Settings(_env_file=None)
+    assert settings.is_production is True
+    assert settings.cookie_samesite == "none"
+    assert settings.cookie_secure is True
+
+
+def test_login_sets_an_httponly_lax_cookie_in_development(client, engine):
     _register(client)
     client.post("/auth/verify-email", json={"token": read_verification_token(engine, "ann@example.com")})
 
@@ -151,8 +169,25 @@ def test_login_sets_an_httponly_secure_samesite_cookie(client, engine):
     # name/value, not the attributes this round's whole cookie/CORS design turns on.
     set_cookie = r.headers["set-cookie"].lower()
     assert "httponly" in set_cookie
-    assert "secure" in set_cookie
     assert "samesite=lax" in set_cookie
+    # development is ENVIRONMENT's default (and what _test_settings() leaves
+    # unset) - not Secure, since there's nothing to protect on a laptop only
+    # you can reach, and it matters below that this is the *absence* of the
+    # attribute, not "secure=false" (Set-Cookie has no such value - the
+    # attribute is a bare flag, included or not).
+    assert "secure" not in set_cookie
+
+
+def test_login_sets_a_secure_samesite_none_cookie_in_production(client, engine, production_settings):
+    _register(client)
+    client.post("/auth/verify-email", json={"token": read_verification_token(engine, "ann@example.com")})
+
+    r = _login(client)
+    assert r.status_code == 200
+    set_cookie = r.headers["set-cookie"].lower()
+    assert "httponly" in set_cookie
+    assert "secure" in set_cookie
+    assert "samesite=none" in set_cookie
 
 
 def test_login_rejects_wrong_password_and_unknown_email_identically(client, engine):

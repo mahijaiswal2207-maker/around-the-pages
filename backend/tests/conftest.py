@@ -293,6 +293,14 @@ def set_email_features(client):
 
 
 @pytest.fixture
+def production_settings(client):
+    """Forces ENVIRONMENT=production for one test, so the auth cookie comes back
+    None/Secure instead of the Lax/not-Secure default - see Settings.cookie_samesite/
+    cookie_secure in app/config.py."""
+    yield from _override_settings(environment="production")
+
+
+@pytest.fixture
 def cloudinary_settings(client):
     """Makes Cloudinary look configured, so routes that need it (creating a
     highlight, getting an upload signature) can be exercised without a real

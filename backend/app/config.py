@@ -44,16 +44,39 @@ class Settings(BaseSettings):
     secret_key: str = "dev-only-secret-change-me-before-deploying-anywhere-real"
     jwt_expiry_days: int = 7
 
-    # The cookie's SameSite attribute. "lax" is correct as long as the frontend and
-    # backend are cookie-"same-site" - same registrable domain, e.g. localhost in
-    # dev, or app.example.com + api.example.com in production (subdomains of the
-    # same site). If they ever end up on genuinely different sites (different
-    # registrable domains, e.g. a frontend on Vercel and a backend on Render with
-    # unrelated domains), the browser will refuse to send a Lax cookie on those
-    # cross-site requests at all, and this needs to become "none" (which then also
-    # requires the cookie to be Secure, already always the case below). See the
-    # design-decisions writeup in README.md for the full reasoning.
-    cookie_samesite: str = "lax"
+    # Which environment this process is running in. Drives the auth cookie's
+    # SameSite/Secure pairing below rather than letting the two be set
+    # independently - browsers reject SameSite=None without Secure, so pairing
+    # them removes a way to misconfigure this into "works in no browser" by
+    # mistake. "development" (the default, for a laptop) and "production" (the
+    # only other value this is read for) are the two that matter; anything else
+    # is treated as development.
+    environment: str = "development"
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+    # The auth cookie's SameSite/Secure pairing. See the design-decisions
+    # writeup in README.md for the full reasoning; in short:
+    #   development (default): Lax, not Secure. The frontend and backend share
+    #     "localhost" as a registrable domain, so a Lax cookie is sent on fetch
+    #     requests between them just fine, and there's nothing to protect by
+    #     requiring HTTPS on a laptop only you can reach.
+    #   production: None, Secure. A frontend on one host (e.g. Vercel) and a
+    #     backend on another (e.g. Render) are on genuinely different
+    #     registrable domains - a cross-site context where the browser refuses
+    #     to send a Lax (or Strict) cookie on a fetch/XHR request at all.
+    #     SameSite=None is the only value that still gets sent there, and
+    #     browsers reject None without Secure (which production traffic is
+    #     over HTTPS anyway).
+    @property
+    def cookie_samesite(self) -> str:
+        return "none" if self.is_production else "lax"
+
+    @property
+    def cookie_secure(self) -> bool:
+        return self.is_production
 
     # Master switch for everything that needs an email service: verifying an
     # address on sign-up, and resetting a forgotten password by emailed link. OFF by

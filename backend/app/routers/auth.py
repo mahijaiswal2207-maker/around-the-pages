@@ -123,12 +123,9 @@ def _set_auth_cookie(response: Response, user_id: int, settings: Settings) -> No
         create_access_token(user_id, settings),
         max_age=settings.jwt_expiry_days * 24 * 60 * 60,
         httponly=True,
-        # Secure requires HTTPS - except browsers special-case http://localhost as
-        # a "potentially trustworthy" origin for exactly this purpose, which is why
-        # this can stay unconditionally True instead of only in production (and
-        # was checked directly: a Secure cookie set over http://localhost during
-        # this round's manual verification really was sent back on the next request).
-        secure=True,
+        # Paired, not independently set - see Settings.cookie_secure/cookie_samesite
+        # in config.py for why, and what each of ENVIRONMENT's two values means here.
+        secure=settings.cookie_secure,
         samesite=settings.cookie_samesite,
         path="/",
     )
