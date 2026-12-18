@@ -1,11 +1,31 @@
 # Around the Pages
 
-A small web app for a book club, of any size, reading any number of books at once: see what everyone is reading and how far along they are, discuss each book without spoiling it for slower readers, share photos of quotes and passages worth remembering, look back at past books and everyone's ratings, and vote on what to read next.
+A full-stack book club platform that helps members manage their reading, track progress, discuss books, and decide what to read next.
 
-- **Backend:** FastAPI, SQLAlchemy 2, Alembic, Postgres (`backend/`)
-- **Frontend:** React 19, Vite, TypeScript, Tailwind CSS 4, TanStack Query (`frontend/`)
+### ✨ Features
 
-Real accounts: email + password, with a security question set at sign-up so a forgotten password can be self-reset with no email involved. Email verification and emailed password resets exist too, but are **switched off by default** (`EMAIL_FEATURES_ENABLED`), so the app needs no email service or domain to run - see [Email features](#email-features-on-or-off) and [Password recovery](#password-recovery-security-question-vs-emailed-link).
+- **Multiple Books & Reading Progress:** Track multiple books simultaneously and see how far each member has read.
+- **Spoiler-Safe Discussions:** Discuss books without revealing content to members who haven't reached that point.
+- **Quotes & Highlights:** Share photos of memorable quotes and passages.
+- **Reading History & Ratings:** Explore previously completed books and members' ratings.
+- **Book Nominations & Voting:** Nominate books and vote on the club's next read.
+- **User Authentication:** Email and password-based accounts with self-service password recovery.
+
+### 🛠️ Tech Stack
+
+| Layer | Technologies |
+|---|---|
+| Frontend | React 19, Vite, TypeScript, Tailwind CSS 4, TanStack Query |
+| Backend | FastAPI, SQLAlchemy 2, Alembic |
+| Database | PostgreSQL |
+
+### 🔐 Authentication & Email
+
+The application supports email and password authentication, with security-question-based password recovery. Email verification and email-based password resets are also implemented but disabled by default, so no email service is required to run the application locally.
+
+See [Email Features](https://github.com/mahijaiswal2207-maker/around-the-pages#email-features-on-or-off) and [Password Recovery](https://github.com/mahijaiswal2207-maker/around-the-pages#password-recovery-security-question-vs-emailed-link) for details.
+
+---
 
 ## Repository layout
 
